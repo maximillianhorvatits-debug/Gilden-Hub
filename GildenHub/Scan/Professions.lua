@@ -78,8 +78,10 @@ function Professions.ReadSkills()
   if type(GetProfessions) ~= "function" or type(GetProfessionInfo) ~= "function" then
     return out
   end
+  -- Forever liefert hier mehr als die 5 Retail-Werte (im Spiel: Erste Hilfe auf Platz 3),
+  -- deshalb alle Rückgabewerte durchgehen statt feste Plätze anzunehmen.
   local indices = { GetProfessions() }
-  for slot = 1, 5 do
+  for slot = 1, select("#", GetProfessions()) do
     local idx = indices[slot]
     if idx then
       local name, _, skill, max, _, _, skillLine = GetProfessionInfo(idx)
@@ -271,7 +273,7 @@ function Professions.DebugReport()
   if type(GetProfessions) == "function" then
     GH.Print("GetProfessions: %s", fmtValues(GetProfessions()))
     local indices = { GetProfessions() }
-    for slot = 1, 5 do
+    for slot = 1, select("#", GetProfessions()) do
       if indices[slot] then
         GH.Print("  [%d] GetProfessionInfo(%s): %s", slot, tostring(indices[slot]), fmtValues(GetProfessionInfo(indices[slot])))
       end
