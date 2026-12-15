@@ -141,7 +141,7 @@ function GH.DebugReport()
 
   local version, build, date, toc = GetBuildInfo()
   GH.Print("Client: %s build %s (%s), Interface %s", tostring(version), tostring(build), tostring(date), tostring(toc))
-  GH.Print("TOC Interface: %s, Addon %s", tostring(GH.GetMetadata("Interface")), GH.version)
+  GH.Print("Addon %s", GH.version)
   GH.Print("GetLocale(): %s, aktiv: %s, Einstellung: %s", tostring(GetLocale()), GH.lang,
     GH.db and tostring(GH.db.config.language) or "?")
 
