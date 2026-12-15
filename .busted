@@ -2,5 +2,6 @@ return {
   default = {
     ROOT = { "tests" },
     pattern = "_spec",
+    lpath = "tests/?.lua",
   },
 }

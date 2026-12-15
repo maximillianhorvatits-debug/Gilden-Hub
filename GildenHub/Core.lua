@@ -6,7 +6,7 @@ GH.name = ADDON_NAME
 GH.Model = GH.Model or {}
 
 local Locale = GH.Model.Locale
-local Store = GH.Model.Store
+local Store = GH.Store
 
 GH.lang = Locale.Resolve("auto", GetLocale())
 GH.L = Locale.NewProxy(GH.locales, function() return GH.lang end)
