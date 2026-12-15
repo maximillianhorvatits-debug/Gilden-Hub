@@ -12,6 +12,7 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 - 0.4.0: Gegenstandsarten-Baum wie im Auktionshaus (Waffen, Rüstung nach Material und Platz, Behälter, Verbrauchbares, Handwerkswaren, …; nur ein Zweig offen, leere Knoten ausgeblendet) statt Berufsfilter. Ganzes Fenster in Blizzard-Optik: Porträtrahmen, Reiter unten, Suchfeld mit Lupe, Filter-Knöpfe, dunkle Listen mit Streifen, sortierbaren Spaltenköpfen und Scrollleiste. Fehlt eine Vorlage im Client, wird eine einfache Ersatzoptik genutzt (`/gh debug ui`).
 - M4 (0.5.0): Sync über Addon-Nachrichten im Gildenkanal. Beim Login sendet jeder HELLO mit seinem Datenstand; wer Neueres kennt, schickt den Berufs-Schnappschuss (Berufe, Skill, Rezept-IDs) nach zufälliger Pause, Daten von Offline-Mitgliedern werden weitergeleitet. Eigene Änderungen nach einem Scan werden automatisch verteilt. Warteschlange mit Drosselung (max. 1 Nachricht/s nach kurzem Guthaben), Teilung in 255-Byte-Stücke mit Prüfsumme. Fremde Rezeptnamen werden über die Rezept-ID nachgeladen.
 - 0.5.1: Klick auf ein Rezept klappt darunter die Materialien mit „Vorhanden / Benötigt“ auf (grün genug, rot fehlt), Filter „Material vorhanden“, Aktualisierung bei `BAG_UPDATE_DELAYED`. Der Tooltip zeigt die Taschenmenge ebenfalls.
+- M5 (0.6.0, in Arbeit): Umschalter „Vorhanden / Fehlend“ im Rezepte-Reiter. Fehlend = Referenzliste minus alles, was jemand in der Gilde kann. Vorläufige Referenz: Gesamtliste aus dem Berufsfenster ohne Retail-Rezepte (Kategorie 0). `/gh debug missing` zeigt Zahlen und Kategorien je Beruf.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -22,6 +23,7 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 | `/gh` | Fenster öffnen/schließen |
 | `/gh debug` | Client-Version, Locale, DB, Libs und verfügbare APIs ausgeben |
 | `/gh debug prof` | Rohdaten zu Berufen, offenem Berufsfenster, Rezepten und Scan-Log |
+| `/gh debug missing` | Referenzliste, verworfene Retail-Rezepte, Kategorien und fehlende Rezepte je Beruf |
 | `/gh debug sync` | Sync-Aktivität: gesendet, empfangen, Warteschlange, Drosselung, Mitglieder mit Addon, letzte Ereignisse |
 | `/gh sync` | Datenabgleich mit der Gilde sofort anstoßen |
 | `/gh debug items` | Gegenstandsart (Klasse, Unterklasse, Platz) je Rezept und der Knoten im Filterbaum |

@@ -15,7 +15,7 @@ local NAV_WIDTH = 150
 local NAV_SLOTS = 18
 local NAV_HEIGHT = 21
 
-local state = { query = "", filter = RF.Defaults(), navOffset = 0 }
+local state = { query = "", filter = RF.Defaults(), navOffset = 0, mode = "known" }
 Panel.state = state
 local ui = {}
 
@@ -36,9 +36,31 @@ end
 ----------------------------------------------------------------------
 
 -- Alle Rezepte der Gilde passend zur Suche, angereichert mit Gegenstandsdaten
+-- Fehlende Rezepte: Referenzliste minus Gildenkatalog, gefiltert nach der Suche
+function Panel.MissingRows(query)
+  local info = GH.db.recipeInfo or {}
+  local reference = GH.Reference.Merge()
+  local catalog = GH.store:BuildCatalog()
+  local q = string.lower(query or "")
+  local rows = {}
+  for _, m in ipairs(GH.Reference.Missing(reference, catalog)) do
+    local name = GH.Catalog.RecipeName(m.id, info, nameOf)
+    if q == "" or string.lower(name):find(q, 1, true) then
+      rows[#rows + 1] = { id = m.id, name = name, prof = m.prof, crafters = {}, missing = true,
+        reqSkill = m.reqSkill, source = m.source }
+    end
+  end
+  return rows
+end
+
 function Panel.BuildRows()
   local info = GH.db.recipeInfo or {}
-  local rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
+  local rows
+  if state.mode == "missing" then
+    rows = Panel.MissingRows(state.query)
+  else
+    rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
+  end
   for _, row in ipairs(rows) do
     local ri = info[row.id]
     row.item = ri and ri.item
@@ -388,7 +410,11 @@ function Panel.ShowTooltip(row, d)
   else
     GameTooltip:AddLine(L.TOOLTIP_NO_REAGENTS, 0.6, 0.6, 0.6)
   end
-  GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+  if d.missing then
+    GameTooltip:AddLine(d.prof .. ": " .. L.NOBODY_CAN, 1, 0.3, 0.3, true)
+  else
+    GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+  end
   GameTooltip:Show()
   showCompare()
 end
@@ -434,7 +460,7 @@ function Panel.Create(parent)
   end
 
   -- Suchleiste
-  local search = W.CreateSearch(parent, L.SEARCH_RECIPE_HINT, 300, function(text)
+  local search = W.CreateSearch(parent, L.SEARCH_RECIPE_HINT, 230, function(text)
     state.query = text
     if ui.table then ui.table.offset = 0 end
     Panel.Refresh()
@@ -454,6 +480,21 @@ function Panel.Create(parent)
     end
   end)
   parent:HookScript("OnHide", function() ui.menu:Hide() end)
+
+  -- Umschalter „Vorhanden / Fehlend“ (SPEC 6)
+  ui.modeButtons = {}
+  local prev = filterButton
+  for _, mode in ipairs({ "known", "missing" }) do
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(80, 22)
+    b:SetPoint("LEFT", prev, "RIGHT", mode == "known" and 16 or 2, 0)
+    b:SetText(mode == "known" and L.MODE_KNOWN or L.MODE_MISSING)
+    b:SetScript("OnClick", function()
+      Panel.SetMode(mode)
+    end)
+    ui.modeButtons[mode] = b
+    prev = b
+  end
 
   -- Tabelle
   ui.nameWidth, ui.tableWidth = 224 - 6, 224 + 44 + 44 + 100 + 150
@@ -577,12 +618,26 @@ local function fill(row, d)
   c.reqLevel:SetText(d.reqLevel and d.reqLevel > 0 and tostring(d.reqLevel) or "")
   c.ilvl:SetText(d.ilvl and d.ilvl > 0 and tostring(d.ilvl) or "")
   c.prof:SetText(d.prof)
-  c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
+  if d.missing then
+    c.crafters:SetText("|cff888888" .. L.NOBODY_CAN .. "|r")
+  else
+    c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
+  end
+end
+
+function Panel.SetMode(mode)
+  state.mode = mode
+  state.expanded = nil
+  if ui.table then ui.table.offset = 0 end
+  Panel.Refresh()
 end
 
 function Panel.Refresh()
   if not ui.table or not GH.store then
     return
+  end
+  for mode, b in pairs(ui.modeButtons or {}) do
+    if mode == state.mode then b:LockHighlight() else b:UnlockHighlight() end
   end
   local all = Panel.BuildRows()
   tree = tree or GH.ItemTree.Definition()
@@ -616,9 +671,9 @@ function Panel.Refresh()
     end
   end
   state.scrollToDetail = nil
-  ui.table:SetData(rows, fill, L.NO_RECIPES)
+  ui.table:SetData(rows, fill, state.mode == "missing" and L.NO_MISSING or L.NO_RECIPES)
   ui.table:SetSortIndicator(state.filter.sortKey, state.filter.descending)
   local ftext = RF.IsActive(state.filter) and L.FILTER_BUTTON_ACTIVE or L.FILTER_BUTTON
   ui.filterButton:SetText(ui.filterButton.arrow and ftext or (ftext .. " >"))
-  GH.UI.SetStatus(string.format(L.STATUS_RECIPES, count))
+  GH.UI.SetStatus(string.format(state.mode == "missing" and L.STATUS_MISSING or L.STATUS_RECIPES, count))
 end

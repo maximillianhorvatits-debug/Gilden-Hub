@@ -121,7 +121,9 @@ describe("Addon lädt in Schein-Umgebung", function()
           for i = 1, (_G._tsCount or 10) do ids[i] = 2000 + i end
           return ids
         end,
-        GetRecipeInfo = function(id) return { recipeID = id, name = "R" .. id, learned = id % 2 == 0 } end,
+        GetRecipeInfo = function(id)
+          return { recipeID = id, name = "R" .. id, learned = id % 2 == 0, categoryID = id % 5 == 0 and 0 or 10 }
+        end,
         GetRecipeSchematic = function(id)
           return { recipeID = id, outputItemID = 5000 + id, quantityMin = 1, reagentSlotSchematics = {
             { reagentType = 1, quantityRequired = 4, reagents = { { itemID = 900 } } },
@@ -402,6 +404,18 @@ describe("Addon lädt in Schein-Umgebung", function()
     panel.state.filter.materialsOnly = false
     panel.ToggleDetail(first)
     assert.is_nil(panel.state.expanded)
+
+    -- M5: Umschalter „Fehlend“: ungelernte Forever-Rezepte (letzter Scan lieferte 2001-2004)
+    panel.SetMode("missing")
+    assert.are.equal("2 Rezepte kann niemand in der Gilde", ns.UI.frame.status:GetText())
+    local missingRows = panel.BuildRows()
+    assert.is_true(missingRows[1].missing)
+    assert.are.equal("R2001", missingRows[1].name)
+    before = #printed
+    slash("debug missing")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("Alchemie: Fenster 4, Kategorie 0: 0, ohne: 0 %-> Referenz 4, Gilde kann 2, fehlend 2", report)
+    panel.SetMode("known")
     ns.UI.SelectTab("members")
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet
