@@ -1,5 +1,5 @@
 -- Rezepte-Tab im Stil des Auktionshauses:
---   links  Kategorie-Leiste (Beruf, Gegenstandsart)
+--   links  Gegenstandsarten als aufklappbarer Baum (Model/ItemTree.lua, wie im Auktionshaus)
 --   oben   Suchfeld und aufklappbares Filter-Menü (Stufenreichweite, Nur nutzbare, Seltenheit)
 --   rechts sortierbare Tabelle: Rezept · Stufe · Gegenstandsstufe · Beruf · Hersteller
 --   Tooltip des hergestellten Gegenstands (mit Vergleich per Umschalt) plus Materialien und Hersteller
@@ -12,7 +12,7 @@ local Panel = {}
 GH.UI.panels.recipes = Panel
 
 local NAV_WIDTH = 150
-local NAV_SLOTS = 17
+local NAV_SLOTS = 18
 local NAV_HEIGHT = 21
 
 local state = { query = "", filter = RF.Defaults(), navOffset = 0 }
@@ -48,6 +48,7 @@ function Panel.BuildRows()
       local it = GH.Items.Get(row.item)
       row.quality, row.ilvl, row.reqLevel = it.quality, it.ilvl, it.reqLevel
       row.classID, row.icon, row.link = it.classID, it.icon, it.link
+      row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
       row.canUse = GH.Items.CanUse(row.item)
     end
   end
@@ -55,93 +56,152 @@ function Panel.BuildRows()
 end
 
 ----------------------------------------------------------------------
--- Kategorie-Leiste links (Auktionshaus-Optik)
+-- Gegenstandsarten-Baum links (Auktionshaus-Navigation)
 ----------------------------------------------------------------------
+
+local tree -- wird beim ersten Aufbau erzeugt
+
+local function treeNames()
+  return {
+    class = function(c) return GH.Items.ClassName(c) end,
+    sub = function(c, sc) return GH.Items.SubClassName(c, sc) end,
+    slot = function(loc) return _G[loc] end, -- z. B. INVTYPE_HEAD = "Kopf" (GlobalStrings)
+    text = function(key) return L["TREE_" .. key] end,
+  }
+end
 
 local function navButton(parent)
   local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
-  b:SetSize(NAV_WIDTH, NAV_HEIGHT - 2)
-  b:SetBackdrop({
-    bgFile = "Interface\\Buttons\\WHITE8x8",
-    edgeFile = "Interface\\Buttons\\WHITE8x8",
-    edgeSize = 1,
-  })
-  b:SetBackdropColor(0.16, 0.12, 0.08, 0.95)
-  b:SetBackdropBorderColor(0.35, 0.28, 0.18, 1)
+  b:SetSize(NAV_WIDTH, NAV_HEIGHT - 1)
+  b.normal = b:CreateTexture(nil, "BACKGROUND")
+  b.normal:SetAllPoints()
+  b.select = b:CreateTexture(nil, "ARTWORK")
+  b.select:SetAllPoints()
+  b.select:Hide()
   local hl = b:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetPoint("TOPLEFT", 1, -1)
-  hl:SetPoint("BOTTOMRIGHT", -1, 1)
-  hl:SetColorTexture(1, 0.82, 0, 0.15)
+  hl:SetAllPoints()
+  if not GH.UI.Style.SetAtlas(hl, GH.UI.Style.NAV_ATLAS.highlight) then
+    hl:SetColorTexture(1, 0.82, 0, 0.15)
+  end
+  if not GH.UI.Style.SetAtlas(b.select, GH.UI.Style.NAV_ATLAS.select) then
+    b.select:SetColorTexture(1, 0.82, 0, 0.25)
+  end
   b:SetNormalFontObject("GameFontNormalSmall")
   b:SetHighlightFontObject("GameFontHighlightSmall")
   b:SetText(" ")
-  b:GetFontString():SetPoint("LEFT", 8, 0)
-  b:GetFontString():SetPoint("RIGHT", -4, 0)
-  b:GetFontString():SetJustifyH("LEFT")
-  b:GetFontString():SetWordWrap(false)
-  local header = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  header:SetPoint("LEFT", 2, 0)
-  b.header = header
+  local fs = b:GetFontString()
+  fs:SetJustifyH("LEFT")
+  fs:SetWordWrap(false)
   return b
 end
 
-local function styleNav(b, entry)
-  b.entry = entry
-  if entry.header then
-    b:SetBackdropColor(0, 0, 0, 0)
-    b:SetBackdropBorderColor(0, 0, 0, 0)
-    b:SetText(" ")
-    b.header:SetText(entry.header)
-    b.header:Show()
-    b:EnableMouse(false)
-    return
-  end
-  b.header:Hide()
-  b:EnableMouse(true)
-  b:SetText(entry.label)
-  local selected
-  if entry.kind == "prof" then
-    selected = state.filter.profession == entry.value
-  else
-    selected = state.filter.classID == entry.value
-  end
-  if selected then
-    b:SetBackdropColor(0.45, 0.33, 0.1, 0.95)
-    b:SetBackdropBorderColor(1, 0.82, 0, 1)
-    b:GetFontString():SetTextColor(1, 1, 1)
-  else
-    b:SetBackdropColor(0.16, 0.12, 0.08, 0.95)
-    b:SetBackdropBorderColor(0.35, 0.28, 0.18, 1)
-    b:GetFontString():SetTextColor(1, 0.82, 0)
-  end
+local function itemTreeLabel(node)
+  return GH.ItemTree.Label(node, treeNames())
 end
 
-local function navEntries(allRows)
-  local entries = { { header = L.NAV_PROFESSION } }
-  entries[#entries + 1] = { kind = "prof", value = nil, label = L.FILTER_PROF_ALL }
-  for _, p in ipairs(GH.Catalog.Professions(GH.store)) do
-    entries[#entries + 1] = { kind = "prof", value = p, label = p }
+-- /gh debug items: je Rezept die Gegenstandsdaten und der zugeordnete Baumknoten
+function Panel.DebugItems(limit)
+  limit = limit or 40
+  local t = GH.ItemTree.Definition()
+  local saved = state.query
+  state.query = ""
+  local rows = Panel.BuildRows()
+  state.query = saved
+  table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") end)
+  GH.Print("== Gegenstandsarten (%d Rezepte) ==", #rows)
+  local perRoot, pending = {}, 0
+  for i, r in ipairs(rows) do
+    local node = r.classID ~= nil and GH.ItemTree.Locate(t, r) or nil
+    if r.item and r.classID == nil then pending = pending + 1 end
+    local path = {}
+    local n = node
+    while n do
+      table.insert(path, 1, itemTreeLabel(n))
+      n = n.parent
+    end
+    local root = node
+    while root and root.parent do root = root.parent end
+    local rootKey = root and root.key or "-"
+    perRoot[rootKey] = (perRoot[rootKey] or 0) + 1
+    if i <= limit then
+      GH.Print("%s | Item %s | Klasse %s/%s | Platz %s | %s", r.name or "?", tostring(r.item),
+        tostring(r.classID), tostring(r.subclassID), tostring(r.equipLoc ~= "" and r.equipLoc or "-"),
+        #path > 0 and table.concat(path, " > ") or "(kein Knoten)")
+    end
   end
-  entries[#entries + 1] = { header = L.NAV_ITEMTYPE }
-  entries[#entries + 1] = { kind = "class", value = nil, label = L.FILTER_TYPE_ALL }
-  for _, c in ipairs(RF.Classes(allRows, state.filter.profession)) do
-    entries[#entries + 1] = { kind = "class", value = c, label = GH.Items.ClassName(c) }
+  if #rows > limit then
+    GH.Print("... %d weitere ausgelassen", #rows - limit)
   end
-  return entries
+  local keys = {}
+  for k in pairs(perRoot) do keys[#keys + 1] = k end
+  table.sort(keys)
+  for _, k in ipairs(keys) do
+    GH.Print("Summe %s: %d", k, perRoot[k])
+  end
+  GH.Print("Gegenstandsdaten noch nicht geladen: %d", pending)
+end
+
+-- Ebene 0 goldener Knopf, Ebene 1 eingerückter Unterknopf, Ebene 2 Textzeile (wie im Auktionshaus)
+local function styleNav(b, node, count)
+  b.node = node
+  local depth = node and node.depth or 0
+  local indent = depth * 10
+  b:SetWidth(NAV_WIDTH - indent)
+  b:ClearAllPoints()
+  b:SetPoint("TOPLEFT", b.slotX + indent, b.slotY)
+  local atlasOk = GH.UI.Style.SetAtlas(b.normal, GH.UI.Style.NAV_ATLAS[math.min(depth, 2)])
+  if not atlasOk then
+    if depth == 0 then
+      b.normal:SetColorTexture(0.2, 0.15, 0.08, 0.95)
+    elseif depth == 1 then
+      b.normal:SetColorTexture(0.13, 0.11, 0.09, 0.95)
+    else
+      b.normal:SetColorTexture(0, 0, 0, 0)
+    end
+  end
+  local label = node and itemTreeLabel(node) or L.FILTER_TYPE_ALL
+  if count then
+    label = string.format("%s |cff888888(%d)|r", label, count)
+  end
+  if depth == 2 then
+    label = "|cff888888-|r " .. label
+  end
+  b:SetText(label)
+  local fs = b:GetFontString()
+  fs:ClearAllPoints()
+  fs:SetPoint("LEFT", 8, 0)
+  fs:SetPoint("RIGHT", -4, 0)
+  local selected = (node and node.key or nil) == state.filter.treeKey
+  b.select:SetShown(selected)
+  if depth == 0 then
+    fs:SetTextColor(1, 0.82, 0)
+  else
+    fs:SetTextColor(0.95, 0.95, 0.95)
+  end
 end
 
 local function renderNav(allRows)
-  local entries = navEntries(allRows)
+  tree = tree or GH.ItemTree.Definition()
+  local counts = GH.ItemTree.Count(tree, allRows)
+  local visible = GH.ItemTree.Visible(tree, counts, state.filter.treeKey)
+  -- erster Eintrag ist immer "Alle"
+  local entries = { { node = nil, count = #allRows } }
+  for _, n in ipairs(visible) do
+    entries[#entries + 1] = { node = n, count = counts[n.key] }
+  end
   local maxOffset = math.max(0, #entries - NAV_SLOTS)
   state.navOffset = math.max(0, math.min(state.navOffset, maxOffset))
   for i, b in ipairs(ui.nav) do
     local e = entries[state.navOffset + i]
     if e then
-      styleNav(b, e)
+      styleNav(b, e.node, e.count)
       b:Show()
     else
       b:Hide()
     end
+  end
+  if ui.navBar then
+    ui.navBar:Update(state.navOffset, maxOffset)
   end
 end
 
@@ -239,7 +299,7 @@ local function createFilterMenu(parent, anchor)
   reset:SetScript("OnClick", function()
     local keep = state.filter
     state.filter = RF.Defaults()
-    state.filter.profession, state.filter.classID = keep.profession, keep.classID
+    state.filter.treeKey = keep.treeKey
     state.filter.sortKey, state.filter.descending = keep.sortKey, keep.descending
     Panel.Refresh()
   end)
@@ -312,32 +372,39 @@ end
 ----------------------------------------------------------------------
 
 function Panel.Create(parent)
-  -- Kategorie-Leiste
+  -- Gegenstandsarten-Baum
   ui.nav = {}
   local navFrame = CreateFrame("Frame", nil, parent)
-  navFrame:SetPoint("TOPLEFT", 2, -28)
+  navFrame:SetPoint("TOPLEFT", 2, -30)
   navFrame:SetSize(NAV_WIDTH, NAV_SLOTS * NAV_HEIGHT)
   navFrame:EnableMouseWheel(true)
   navFrame:SetScript("OnMouseWheel", function(_, delta)
-    state.navOffset = state.navOffset - delta
+    state.navOffset = state.navOffset - delta * 2
     Panel.Refresh()
   end)
   for i = 1, NAV_SLOTS do
     local b = navButton(navFrame)
-    b:SetPoint("TOPLEFT", 0, -(i - 1) * NAV_HEIGHT)
+    b.slotX, b.slotY = 0, -(i - 1) * NAV_HEIGHT
+    b:SetPoint("TOPLEFT", b.slotX, b.slotY)
     b:SetScript("OnClick", function(self)
-      local e = self.entry
-      if not e or e.header then return end
-      if e.kind == "prof" then
-        state.filter.profession = e.value
-        state.filter.classID = nil
-      else
-        state.filter.classID = e.value
+      local key = self.node and self.node.key or nil
+      -- Klick auf den gewählten Knoten klappt ihn wieder zu (geht eine Ebene hoch)
+      if key and key == state.filter.treeKey then
+        key = self.node.parent and self.node.parent.key or nil
       end
+      state.filter.treeKey = key
       ui.table.offset = 0
       Panel.Refresh()
     end)
     ui.nav[i] = b
+  end
+  ui.navBar = GH.UI.Style.ScrollBar(parent, function(offset)
+    state.navOffset = offset
+    Panel.Refresh()
+  end)
+  if ui.navBar then
+    ui.navBar:SetPoint("TOPLEFT", navFrame, "TOPRIGHT", 2, -16)
+    ui.navBar:SetPoint("BOTTOMLEFT", navFrame, "BOTTOMRIGHT", 2, 16)
   end
 
   -- Suchleiste
@@ -346,12 +413,10 @@ function Panel.Create(parent)
     if ui.table then ui.table.offset = 0 end
     Panel.Refresh()
   end)
-  search:SetPoint("TOPLEFT", NAV_WIDTH + 16, -2)
+  search:SetPoint("TOPLEFT", NAV_WIDTH + 30, -2)
 
-  local filterButton = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-  filterButton:SetSize(110, 22)
+  local filterButton = W.CreateFilterButton(parent, L.FILTER_BUTTON)
   filterButton:SetPoint("LEFT", search, "RIGHT", 12, 0)
-  filterButton:SetText(L.FILTER_BUTTON)
   ui.filterButton = filterButton
   ui.menu = createFilterMenu(parent, filterButton)
   filterButton:SetScript("OnClick", function()
@@ -370,9 +435,9 @@ function Panel.Create(parent)
     { key = "reqLevel", label = L.COL_REQLEVEL, width = 44 },
     { key = "ilvl", label = L.COL_ILVL, width = 44 },
     { key = "prof", label = L.COL_PROFESSION, width = 100 },
-    { key = "crafters", label = L.COL_CRAFTERS, width = 162 },
+    { key = "crafters", label = L.COL_CRAFTERS, width = 150 },
   }, {
-    x = NAV_WIDTH + 10, y = -32, numRows = 17,
+    x = NAV_WIDTH + 26, y = -30, numRows = 19,
     onSort = function(key)
       local f = state.filter
       if f.sortKey == key then
@@ -414,10 +479,16 @@ function Panel.Refresh()
     return
   end
   local all = Panel.BuildRows()
+  tree = tree or GH.ItemTree.Definition()
+  if state.filter.treeKey and not tree.byKey[state.filter.treeKey] then
+    state.filter.treeKey = nil
+  end
+  state.filter.treeNode = state.filter.treeKey and tree.byKey[state.filter.treeKey] or nil
   renderNav(all)
   local rows = RF.Apply(all, state.filter, playerLevel())
   ui.table:SetData(rows, fill, L.NO_RECIPES)
   ui.table:SetSortIndicator(state.filter.sortKey, state.filter.descending)
-  ui.filterButton:SetText(RF.IsActive(state.filter) and L.FILTER_BUTTON_ACTIVE or L.FILTER_BUTTON)
+  local ftext = RF.IsActive(state.filter) and L.FILTER_BUTTON_ACTIVE or L.FILTER_BUTTON
+  ui.filterButton:SetText(ui.filterButton.arrow and ftext or (ftext .. " >"))
   GH.UI.SetStatus(string.format(L.STATUS_RECIPES, #rows))
 end

@@ -1,5 +1,6 @@
--- Hauptfenster mit Tabs: Mitglieder · Berufe · Rezepte · Aufträge.
--- Ab M1 ist der Mitglieder-Tab gefüllt, die anderen zeigen einen Platzhalter.
+-- Hauptfenster mit Reitern: Mitglieder · Berufe · Rezepte · Aufträge.
+-- Optik wie Blizzard-Fenster (Auktionshaus): PortraitFrameTemplate mit Porträt, Titelleiste und
+-- Reitern unten (PanelTabButtonTemplate). Fehlen die Vorlagen, bleibt der einfache Rahmen.
 local _, GH = ...
 local L = GH.L
 
@@ -7,7 +8,8 @@ local UI = {}
 GH.UI = UI
 
 local FRAME_NAME = "GildenHubMainFrame"
-local DEFAULT_WIDTH, DEFAULT_HEIGHT = 760, 500
+local DEFAULT_WIDTH, DEFAULT_HEIGHT = 780, 520
+local ICON = "Interface\\Icons\\INV_Misc_Book_09"
 
 -- Rahmen wie bei Tooltips, siehe warcraft.wiki.gg/wiki/BackdropTemplate
 local BACKDROP = {
@@ -77,22 +79,95 @@ function UI.SelectTab(key)
         content.created = true
       end
       content:Show()
-      button:LockHighlight()
     else
       content:Hide()
+    end
+    if f.blizzTabs then
+      if selected and type(PanelTemplates_SelectTab) == "function" then
+        PanelTemplates_SelectTab(button)
+      elseif type(PanelTemplates_DeselectTab) == "function" then
+        PanelTemplates_DeselectTab(button)
+      end
+    elseif selected then
+      button:LockHighlight()
+    else
       button:UnlockHighlight()
     end
   end
   UI.Refresh()
 end
 
+-- Titel und Porträt in den Blizzard-Rahmen setzen (Felder je nach Client-Version verschieden)
+local function decorateBlizzardFrame(f)
+  if f.SetTitle then
+    f:SetTitle(L.ADDON_TITLE)
+  else
+    local t = (f.TitleContainer and f.TitleContainer.TitleText) or f.TitleText
+    if t then t:SetText(L.ADDON_TITLE) end
+  end
+  if f.SetPortraitToAsset then
+    f:SetPortraitToAsset(ICON)
+  else
+    local p = (f.PortraitContainer and f.PortraitContainer.portrait) or f.portrait
+    if p and p.SetTexture then p:SetTexture(ICON) end
+  end
+end
+
+local function createTabs(f)
+  f.tabButtons = {}
+  local style = GH.UI.Style
+  local prev
+  for i, tab in ipairs(TABS) do
+    local b, used = style.TryFrame("Button", FRAME_NAME .. "Tab" .. i, f, { "PanelTabButtonTemplate" },
+      "UIPanelButtonTemplate")
+    b:SetID(i)
+    b:SetText(L[tab.label])
+    if used then
+      f.blizzTabs = true
+      if type(PanelTemplates_TabResize) == "function" then
+        PanelTemplates_TabResize(b, 0)
+      end
+      if prev then
+        b:SetPoint("LEFT", prev, "RIGHT", 3, 0)
+      else
+        b:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, 2)
+      end
+    else
+      b:SetSize(120, 22)
+      if prev then
+        b:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+      else
+        b:SetPoint("TOPLEFT", 70, -32)
+      end
+    end
+    b:SetScript("OnClick", function() UI.SelectTab(tab.key) end)
+    f.tabButtons[tab.key] = b
+    prev = b
+  end
+  if f.blizzTabs then
+    f.numTabs = #TABS
+  end
+end
+
 local function create()
-  local f = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
+  local style = GH.UI.Style
+  local f, used = style.TryFrame("Frame", FRAME_NAME, UIParent, { "PortraitFrameTemplate" }, "BackdropTemplate")
+  f.blizzFrame = used ~= nil
   f:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
   f:SetFrameStrata("HIGH")
+  f:SetToplevel(true)
   f:SetClampedToScreen(true)
-  f:SetBackdrop(BACKDROP)
-  f:SetBackdropColor(0.05, 0.05, 0.08, 0.95)
+  if f.blizzFrame then
+    decorateBlizzardFrame(f)
+  else
+    f:SetBackdrop(BACKDROP)
+    f:SetBackdropColor(0.05, 0.05, 0.08, 0.95)
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -10)
+    title:SetText(L.ADDON_TITLE)
+    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -4, -4)
+  end
   f:Hide()
 
   f:SetMovable(true)
@@ -110,39 +185,20 @@ local function create()
     UI.Refresh()
   end)
 
-  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOPLEFT", 16, -14)
-  title:SetText(L.ADDON_TITLE)
-  f.title = title
+  createTabs(f)
 
-  local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", -4, -4)
-
-  -- Tab-Leiste
-  f.tabButtons, f.contents = {}, {}
-  local prev
+  -- Inhaltsbereiche: unter Titel und Porträt, wie im Auktionshaus
+  f.contents = {}
   for _, tab in ipairs(TABS) do
-    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    b:SetSize(120, 22)
-    b:SetText(L[tab.label])
-    if prev then
-      b:SetPoint("LEFT", prev, "RIGHT", 6, 0)
-    else
-      b:SetPoint("TOPLEFT", 14, -40)
-    end
-    b:SetScript("OnClick", function() UI.SelectTab(tab.key) end)
-    f.tabButtons[tab.key] = b
-    prev = b
-
     local content = CreateFrame("Frame", nil, f)
-    content:SetPoint("TOPLEFT", 12, -68)
-    content:SetPoint("BOTTOMRIGHT", -12, 30)
+    content:SetPoint("TOPLEFT", 10, -62)
+    content:SetPoint("BOTTOMRIGHT", -10, 26)
     content:Hide()
     f.contents[tab.key] = content
   end
 
-  local status = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  status:SetPoint("BOTTOMLEFT", 16, 12)
+  local status = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  status:SetPoint("BOTTOMLEFT", 16, 9)
   status:SetText(L.STATUS_PLACEHOLDER)
   f.status = status
 

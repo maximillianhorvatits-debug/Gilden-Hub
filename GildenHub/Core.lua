@@ -232,6 +232,8 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG)
   GH.Print(L.HELP_DEBUG_ROSTER)
   GH.Print(L.HELP_DEBUG_PROF)
+  GH.Print(L.HELP_DEBUG_ITEMS)
+  GH.Print(L.HELP_DEBUG_UI)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -244,6 +246,10 @@ local commands = {
       GH.Roster.DebugReport()
     elseif arg == "prof" then
       GH.Professions.DebugReport()
+    elseif arg == "items" then
+      GH.UI.panels.recipes.DebugItems()
+    elseif arg == "ui" then
+      GH.UI.Style.DebugReport()
     else
       GH.DebugReport()
     end

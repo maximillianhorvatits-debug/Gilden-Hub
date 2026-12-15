@@ -23,7 +23,12 @@ function Widgets.CreateTable(parent, columns, opts)
       h:SetPoint("TOPLEFT", (opts.x or 0) + x, (opts.y or 0) + 3)
       local bg = h:CreateTexture(nil, "BACKGROUND")
       bg:SetAllPoints()
-      bg:SetColorTexture(0.2, 0.17, 0.12, 0.9)
+      bg:SetColorTexture(0.12, 0.1, 0.08, 1)
+      local line = h:CreateTexture(nil, "BORDER")
+      line:SetPoint("BOTTOMLEFT")
+      line:SetPoint("BOTTOMRIGHT")
+      line:SetHeight(1)
+      line:SetColorTexture(0.45, 0.38, 0.25, 1)
       local hl = h:CreateTexture(nil, "HIGHLIGHT")
       hl:SetAllPoints()
       hl:SetColorTexture(1, 0.82, 0, 0.12)
@@ -52,8 +57,14 @@ function Widgets.CreateTable(parent, columns, opts)
     end
   end
 
+  -- Dunkler Einsatz hinter der Liste, wie im Auktionshaus
+  local inset = GH.UI.Style.Inset(parent)
+  inset:SetPoint("TOPLEFT", (opts.x or 0) - 4, (opts.y or 0) - 15)
+  inset:SetSize(x + 26, rowHeight * numRows + 8)
+  t.inset = inset
+
   local list = CreateFrame("Frame", nil, parent)
-  list:SetPoint("TOPLEFT", opts.x or 0, (opts.y or 0) - 18)
+  list:SetPoint("TOPLEFT", opts.x or 0, (opts.y or 0) - 19)
   list:SetSize(x, rowHeight * numRows)
   list:EnableMouseWheel(true)
   list:SetScript("OnMouseWheel", function(_, delta)
@@ -62,14 +73,30 @@ function Widgets.CreateTable(parent, columns, opts)
   end)
   t.list = list
 
+  -- Scrollleiste rechts neben der Liste
+  t.bar = GH.UI.Style.ScrollBar(parent, function(offset)
+    t.offset = offset
+    t:Render()
+  end)
+  if t.bar then
+    t.bar:SetPoint("TOPLEFT", list, "TOPRIGHT", 4, -16)
+    t.bar:SetPoint("BOTTOMLEFT", list, "BOTTOMRIGHT", 4, 16)
+  end
+
   t.rows = {}
   for i = 1, numRows do
     local row = CreateFrame("Button", nil, list)
     row:SetSize(x, rowHeight)
     row:SetPoint("TOPLEFT", 0, -(i - 1) * rowHeight)
+    if i % 2 == 0 then
+      -- leichte Streifen wie die Zeilen im Auktionshaus
+      local stripe = row:CreateTexture(nil, "BACKGROUND")
+      stripe:SetAllPoints()
+      stripe:SetColorTexture(1, 1, 1, 0.03)
+    end
     local hl = row:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.08)
+    hl:SetColorTexture(0.6, 0.75, 1, 0.12)
     row.cells = {}
     local cx = 0
     for _, col in ipairs(columns) do
@@ -127,6 +154,9 @@ function Widgets.CreateTable(parent, columns, opts)
         row:Hide()
       end
     end
+    if self.bar then
+      self.bar:Update(self.offset, maxOffset)
+    end
     if #rows == 0 then
       self.empty:SetText(self.emptyText or "")
       self.empty:Show()
@@ -140,11 +170,18 @@ function Widgets.CreateTable(parent, columns, opts)
   return t
 end
 
--- Suchfeld mit grauem Hinweistext. onChange(text) bei jeder Eingabe.
+-- Suchfeld wie im Auktionshaus (SearchBoxTemplate mit Lupe und X), sonst einfaches Eingabefeld.
+-- onChange(text) bei jeder Eingabe.
 function Widgets.CreateSearch(parent, hint, width, onChange)
-  local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+  local box, used = GH.UI.Style.TryFrame("EditBox", nil, parent, { "SearchBoxTemplate" }, "InputBoxTemplate")
   box:SetSize(width or 170, 20)
   box:SetAutoFocus(false)
+  if used then
+    -- Die Vorlage hat eigene Skripte (Hinweistext, X-Knopf); nur dranhängen
+    if type(box.Instructions) == "table" then box.Instructions:SetText(hint) end
+    box:HookScript("OnTextChanged", function(self) onChange(self:GetText() or "") end)
+    return box
+  end
   local label = parent:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   label:SetPoint("LEFT", box, "LEFT", 2, 0)
   label:SetText(hint)
@@ -156,6 +193,21 @@ function Widgets.CreateSearch(parent, hint, width, onChange)
     if (self:GetText() or "") == "" then label:Show() end
   end)
   return box
+end
+
+-- „Filter ▶“-Knopf wie im Auktionshaus (UIMenuButtonStretchTemplate mit Pfeil), sonst normaler Knopf
+function Widgets.CreateFilterButton(parent, text)
+  local b, used = GH.UI.Style.TryFrame("Button", nil, parent, { "UIMenuButtonStretchTemplate" }, "UIPanelButtonTemplate")
+  b:SetSize(100, 22)
+  b:SetText(text)
+  if used then
+    local arrow = b:CreateTexture(nil, "ARTWORK")
+    arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
+    arrow:SetSize(10, 12)
+    arrow:SetPoint("RIGHT", -6, 0)
+    b.arrow = arrow
+  end
+  return b
 end
 
 -- Name farbig: Klassenfarbe, grauer Zusatz wenn offline

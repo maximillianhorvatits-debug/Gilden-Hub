@@ -54,12 +54,13 @@ local function load(itemID)
   if not getInfo then
     return false
   end
-  local name, link, quality, ilvl, minLevel, _, _, _, _, texture, _, classID, subclassID = getInfo(itemID)
+  local name, link, quality, ilvl, minLevel, _, _, _, equipLoc, texture, _, classID, subclassID = getInfo(itemID)
   if not name then
     return false
   end
   persistent()[itemID] = {
     n = name, q = quality, il = ilvl, rl = minLevel, c = classID, sc = subclassID, i = texture,
+    e = equipLoc ~= "" and equipLoc or nil,
   }
   session[itemID] = { link = link }
   return true
@@ -82,16 +83,25 @@ function Items.Get(itemID)
   local out = { loading = p == nil }
   if p then
     out.name, out.quality, out.ilvl, out.reqLevel = p.n, p.q, p.il, p.rl
-    out.classID, out.subclassID, out.icon = p.c, p.sc, p.i
-  else
+    out.classID, out.subclassID, out.icon, out.equipLoc = p.c, p.sc, p.i, p.e
+  end
+  if not p or out.equipLoc == nil then
     local instant = api("GetItemInfoInstant")
     if instant then
-      local _, _, _, _, icon, classID, subclassID = instant(itemID)
-      out.icon, out.classID, out.subclassID = icon, classID, subclassID
+      local _, _, _, equipLoc, icon, classID, subclassID = instant(itemID)
+      out.icon = out.icon or icon
+      out.classID = out.classID or classID
+      out.subclassID = out.subclassID or subclassID
+      out.equipLoc = equipLoc ~= "" and equipLoc or nil
     end
   end
   out.link = session[itemID] and session[itemID].link
   return out
+end
+
+function Items.SubClassName(classID, subID)
+  local fn = api("GetItemSubClassInfo")
+  return fn and classID and subID and fn(classID, subID) or nil
 end
 
 function Items.ClassName(classID)

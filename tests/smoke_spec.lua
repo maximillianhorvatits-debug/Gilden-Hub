@@ -18,6 +18,7 @@ local special = {
   GetChecked = function(self) return rawget(self, "_checked") end,
   SetChecked = function(self, v) rawset(self, "_checked", v) end,
   GetPoint = function() return "CENTER", nil, "CENTER", 10, 20 end,
+  GetFrameLevel = function() return 1 end,
   SetScript = function(self, name, fn) rawset(self, "script_" .. name, fn) end,
   GetScript = function(self, name) return rawget(self, "script_" .. name) end,
 }
@@ -319,8 +320,23 @@ describe("Addon lädt in Schein-Umgebung", function()
     panel.Refresh()
     assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
     panel.state.filter.classID = nil
+    panel.state.filter.treeKey = "consumable"
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.treeKey = "armor"
+    panel.Refresh()
+    assert.are.equal("5 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.treeKey = nil
     panel.state.filter.sortKey = "ilvl"
     panel.Refresh()
+    before = #printed
+    slash("debug items")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("Gegenstandsarten %(5 Rezepte%)", report)
+    assert.matches("Summe armor: 5", report)
+    before = #printed
+    slash("debug ui")
+    assert.matches("UI%-Vorlagen", table.concat(printed, "\n", before + 1))
 
     local lines, itemShown = {}, nil
     _G.GameTooltip = setmetatable({

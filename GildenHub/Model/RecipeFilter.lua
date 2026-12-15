@@ -54,6 +54,10 @@ function RecipeFilter.Matches(row, f, playerLevel)
   if f.classID and row.classID ~= f.classID then
     return false
   end
+  -- Knoten aus dem Gegenstandsarten-Baum (Model/ItemTree.lua)
+  if f.treeNode and not (GH.ItemTree and GH.ItemTree.Matches(f.treeNode, row)) then
+    return false
+  end
   local lvl = row.reqLevel
   if lvl then
     if f.minLevel and lvl < f.minLevel then
