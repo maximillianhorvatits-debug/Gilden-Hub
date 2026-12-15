@@ -16,6 +16,9 @@ read_globals = {
   "C_Timer", "GetServerTime", "time", "UnitName", "UnitFullName", "GetRealmName",
   "C_ClassColor", "LOCALIZED_CLASS_NAMES_MALE", "GameTooltip",
   "GetProfessions", "GetProfessionInfo", "C_TradeSkillUI", "date",
+  "C_Spell", "TooltipDataProcessor", "Enum", "ItemRefTooltip",
+  "C_Texture", "PanelTemplates_SelectTab", "PanelTemplates_DeselectTab", "PanelTemplates_TabResize",
+  "C_Item", "C_PlayerInfo", "UnitLevel", "IsModifiedClick", "GetCVarBool", "GameTooltip_ShowCompareItem",
 }
 
 files["tests/**"] = { std = "+busted" }

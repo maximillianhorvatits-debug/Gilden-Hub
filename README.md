@@ -7,6 +7,9 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 - M0: Grundgerüst mit Fenster, `/gh debug`, Minimap-Button.
 - M1: Gildenliste. Der Mitglieder-Tab zeigt alle Mitglieder (auch offline, aus dem Cache in `GildenHubDB`), sortierbar per Klick auf die Spaltenköpfe und filterbar nach Name, online, Addon, Klasse und Rang.
 - M2: Eigene Berufe mit Skill werden beim Login gespeichert, gelernte Rezepte beim Öffnen des Berufsfensters (mit Teil-Scan-Schutz). Die Gesamtliste aller Rezepte eines Berufs (gelernt und ungelernt) wird als Grundlage für „fehlend“ gemerkt.
+- M3: Tab „Berufe“ (Charaktere je Beruf nach Skill), Tab „Rezepte“ mit Suche „Wer kann X?“ nach Rezept oder Charakter und Berufsfilter, Item-Tooltip „Herstellbar von“, Berufe im Tooltip der Mitgliederliste. Rezeptnamen und hergestellte Gegenstände werden beim Scan in `GildenHubDB.recipeInfo` gemerkt.
+- Rezepte-Tab im Auktionshaus-Stil: Kategorie-Leiste links (Beruf, Gegenstandsart), Suchleiste, Filter-Menü (Stufenreichweite, Nur nutzbare, Seltenheit), sortierbare Spalten Stufe und Gegenstandsstufe, Item-Tooltip mit Vergleich (Umschalt) und benötigten Materialien.
+- 0.4.0: Gegenstandsarten-Baum wie im Auktionshaus (Waffen, Rüstung nach Material und Platz, Behälter, Verbrauchbares, Handwerkswaren, …; nur ein Zweig offen, leere Knoten ausgeblendet) statt Berufsfilter. Ganzes Fenster in Blizzard-Optik: Porträtrahmen, Reiter unten, Suchfeld mit Lupe, Filter-Knöpfe, dunkle Listen mit Streifen, sortierbaren Spaltenköpfen und Scrollleiste. Fehlt eine Vorlage im Client, wird eine einfache Ersatzoptik genutzt (`/gh debug ui`).
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -17,6 +20,8 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 | `/gh` | Fenster öffnen/schließen |
 | `/gh debug` | Client-Version, Locale, DB, Libs und verfügbare APIs ausgeben |
 | `/gh debug prof` | Rohdaten zu Berufen, offenem Berufsfenster, Rezepten und Scan-Log |
+| `/gh debug items` | Gegenstandsart (Klasse, Unterklasse, Platz) je Rezept und der Knoten im Filterbaum |
+| `/gh debug ui` | Welche Blizzard-Vorlagen und Grafiken gefunden wurden bzw. fehlen |
 | `/gh debug roster` | Rohdaten der Gildenliste (Namen mit Byte-Analyse, Ränge, zuletzt online) |
 | `/gh minimap` | Minimap-Button ein/aus |
 | `/gh reset` | Fensterposition zurücksetzen |

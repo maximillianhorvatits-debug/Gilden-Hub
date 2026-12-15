@@ -144,15 +144,18 @@ function Professions.ReadRecipes()
   if not base then
     return nil, reason
   end
-  local learned, all = {}, {}
+  local learned, all, infos = {}, {}, {}
   for _, id in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
     all[#all + 1] = id
     local info = tsuiCall("GetRecipeInfo", id)
-    if type(info) == "table" and info.learned then
-      learned[#learned + 1] = id
+    if type(info) == "table" then
+      infos[id] = info
+      if info.learned then
+        learned[#learned + 1] = id
+      end
     end
   end
-  return { base = base, learned = learned, all = all }
+  return { base = base, learned = learned, all = all, infos = infos }
 end
 
 -- Falls der Beruf schon unter anderem Namen mit derselben skillLine gespeichert ist
@@ -167,6 +170,59 @@ function Professions.ResolveName(me, name, skillLine)
     end
   end
   return name
+end
+
+-- Rezeptname und hergestellter Gegenstand je Rezept-ID merken (für Suche und Tooltip,
+-- auch wenn das Fenster zu ist). Nur Einträge, die noch fehlen, damit es schnell bleibt.
+-- Version des Cache-Formats. Ältere Einträge werden beim nächsten Scan neu gelesen.
+-- 2: mit Reagenzien (reagents = { {itemID, Anzahl}, ... }) und Menge (qty)
+Professions.CACHE_FORMAT = 2
+
+-- Basis-Reagenzien aus GetRecipeSchematic(id).reagentSlotSchematics:
+-- reagentType 1 = Basic (Enum.CraftingReagentType), reagents[1].itemID, quantityRequired.
+local BASIC_REAGENT = (Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic) or 1
+
+local function readReagents(schematic)
+  local out = {}
+  for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
+    local first = slot.reagents and slot.reagents[1]
+    if slot.reagentType == BASIC_REAGENT and first and first.itemID and (slot.quantityRequired or 0) > 0 then
+      out[#out + 1] = { first.itemID, slot.quantityRequired }
+    end
+  end
+  return out
+end
+Professions.ReadReagents = readReagents
+
+-- Rezeptname, hergestellter Gegenstand und Reagenzien je Rezept-ID merken (für Suche, Filter
+-- und Tooltip, auch wenn das Fenster zu ist). Nur fehlende oder veraltete Einträge, damit es schnell bleibt.
+function Professions.CacheRecipeInfo(profName, data)
+  local db = GH.store.db
+  db.recipeInfo = db.recipeInfo or {}
+  local cache = db.recipeInfo
+  local added = 0
+  for _, id in ipairs(data.all) do
+    local entry = cache[id]
+    if not entry or entry.prof ~= profName or entry.v ~= Professions.CACHE_FORMAT then
+      local info = data.infos[id]
+      local item, reagents, qty
+      local schematic = tsuiCall("GetRecipeSchematic", id, false)
+      if type(schematic) == "table" then
+        item = schematic.outputItemID
+        qty = schematic.quantityMin
+        reagents = readReagents(schematic)
+      end
+      cache[id] = {
+        v = Professions.CACHE_FORMAT, name = info and info.name, item = item, qty = qty,
+        prof = profName, cat = info and info.categoryID, reagents = reagents,
+      }
+      added = added + 1
+    end
+  end
+  if added > 0 then
+    Professions.cacheVersion = (Professions.cacheVersion or 0) + 1
+    log("%s: %d Rezepte im Namens-Cache ergänzt", profName, added)
+  end
 end
 
 local retries = 0
@@ -191,6 +247,8 @@ function Professions.ScanRecipes()
   local db = GH.store.db
   db.recipeRef = db.recipeRef or {}
   db.recipeRef[name] = GH.Store.CleanIds(data.all)
+
+  Professions.CacheRecipeInfo(name, data)
 
   local changed, why = GH.store:SetOwnProfession(me, name, {
     skill = data.base.skillLevel,

@@ -127,6 +127,12 @@ local function onLogin()
   if GH.Professions and GH.Professions.OnLogin then
     GH.Professions.OnLogin()
   end
+  if GH.Items and GH.Items.OnLogin then
+    GH.Items.OnLogin()
+  end
+  if GH.Tooltip and GH.Tooltip.Init then
+    GH.Tooltip.Init()
+  end
 end
 GH.RegisterEvent("PLAYER_LOGIN", onLogin)
 
@@ -226,6 +232,8 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG)
   GH.Print(L.HELP_DEBUG_ROSTER)
   GH.Print(L.HELP_DEBUG_PROF)
+  GH.Print(L.HELP_DEBUG_ITEMS)
+  GH.Print(L.HELP_DEBUG_UI)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -238,6 +246,10 @@ local commands = {
       GH.Roster.DebugReport()
     elseif arg == "prof" then
       GH.Professions.DebugReport()
+    elseif arg == "items" then
+      GH.UI.panels.recipes.DebugItems()
+    elseif arg == "ui" then
+      GH.UI.Style.DebugReport()
     else
       GH.DebugReport()
     end

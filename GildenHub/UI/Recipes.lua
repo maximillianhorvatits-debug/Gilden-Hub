@@ -1,0 +1,494 @@
+-- Rezepte-Tab im Stil des Auktionshauses:
+--   links  Gegenstandsarten als aufklappbarer Baum (Model/ItemTree.lua, wie im Auktionshaus)
+--   oben   Suchfeld und aufklappbares Filter-Menü (Stufenreichweite, Nur nutzbare, Seltenheit)
+--   rechts sortierbare Tabelle: Rezept · Stufe · Gegenstandsstufe · Beruf · Hersteller
+--   Tooltip des hergestellten Gegenstands (mit Vergleich per Umschalt) plus Materialien und Hersteller
+local _, GH = ...
+local L = GH.L
+local W = GH.UI.Widgets
+local RF = GH.RecipeFilter
+
+local Panel = {}
+GH.UI.panels.recipes = Panel
+
+local NAV_WIDTH = 150
+local NAV_SLOTS = 18
+local NAV_HEIGHT = 21
+
+local state = { query = "", filter = RF.Defaults(), navOffset = 0 }
+Panel.state = state
+local ui = {}
+
+local function nameOf(id)
+  if C_Spell and type(C_Spell.GetSpellName) == "function" then
+    return C_Spell.GetSpellName(id)
+  end
+  return nil
+end
+Panel.NameOf = nameOf
+
+local function playerLevel()
+  return type(UnitLevel) == "function" and UnitLevel("player") or nil
+end
+
+----------------------------------------------------------------------
+-- Daten
+----------------------------------------------------------------------
+
+-- Alle Rezepte der Gilde passend zur Suche, angereichert mit Gegenstandsdaten
+function Panel.BuildRows()
+  local info = GH.db.recipeInfo or {}
+  local rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
+  for _, row in ipairs(rows) do
+    local ri = info[row.id]
+    row.item = ri and ri.item
+    row.reagents = ri and ri.reagents
+    row.qty = ri and ri.qty
+    if row.item then
+      local it = GH.Items.Get(row.item)
+      row.quality, row.ilvl, row.reqLevel = it.quality, it.ilvl, it.reqLevel
+      row.classID, row.icon, row.link = it.classID, it.icon, it.link
+      row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
+      row.canUse = GH.Items.CanUse(row.item)
+    end
+  end
+  return rows
+end
+
+----------------------------------------------------------------------
+-- Gegenstandsarten-Baum links (Auktionshaus-Navigation)
+----------------------------------------------------------------------
+
+local tree -- wird beim ersten Aufbau erzeugt
+
+local function treeNames()
+  return {
+    class = function(c) return GH.Items.ClassName(c) end,
+    sub = function(c, sc) return GH.Items.SubClassName(c, sc) end,
+    slot = function(loc) return _G[loc] end, -- z. B. INVTYPE_HEAD = "Kopf" (GlobalStrings)
+    text = function(key) return L["TREE_" .. key] end,
+  }
+end
+
+local function navButton(parent)
+  local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+  b:SetSize(NAV_WIDTH, NAV_HEIGHT - 1)
+  b.normal = b:CreateTexture(nil, "BACKGROUND")
+  b.normal:SetAllPoints()
+  b.select = b:CreateTexture(nil, "ARTWORK")
+  b.select:SetAllPoints()
+  b.select:Hide()
+  local hl = b:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  if not GH.UI.Style.SetAtlas(hl, GH.UI.Style.NAV_ATLAS.highlight) then
+    hl:SetColorTexture(1, 0.82, 0, 0.15)
+  end
+  if not GH.UI.Style.SetAtlas(b.select, GH.UI.Style.NAV_ATLAS.select) then
+    b.select:SetColorTexture(1, 0.82, 0, 0.25)
+  end
+  b:SetNormalFontObject("GameFontNormalSmall")
+  b:SetHighlightFontObject("GameFontHighlightSmall")
+  b:SetText(" ")
+  local fs = b:GetFontString()
+  fs:SetJustifyH("LEFT")
+  fs:SetWordWrap(false)
+  return b
+end
+
+local function itemTreeLabel(node)
+  return GH.ItemTree.Label(node, treeNames())
+end
+
+-- /gh debug items: je Rezept die Gegenstandsdaten und der zugeordnete Baumknoten
+function Panel.DebugItems(limit)
+  limit = limit or 40
+  local t = GH.ItemTree.Definition()
+  local saved = state.query
+  state.query = ""
+  local rows = Panel.BuildRows()
+  state.query = saved
+  table.sort(rows, function(a, b) return (a.name or "") < (b.name or "") end)
+  GH.Print("== Gegenstandsarten (%d Rezepte) ==", #rows)
+  local perRoot, pending = {}, 0
+  for i, r in ipairs(rows) do
+    local node = r.classID ~= nil and GH.ItemTree.Locate(t, r) or nil
+    if r.item and r.classID == nil then pending = pending + 1 end
+    local path = {}
+    local n = node
+    while n do
+      table.insert(path, 1, itemTreeLabel(n))
+      n = n.parent
+    end
+    local root = node
+    while root and root.parent do root = root.parent end
+    local rootKey = root and root.key or "-"
+    perRoot[rootKey] = (perRoot[rootKey] or 0) + 1
+    if i <= limit then
+      GH.Print("%s | Item %s | Klasse %s/%s | Platz %s | %s", r.name or "?", tostring(r.item),
+        tostring(r.classID), tostring(r.subclassID), tostring(r.equipLoc ~= "" and r.equipLoc or "-"),
+        #path > 0 and table.concat(path, " > ") or "(kein Knoten)")
+    end
+  end
+  if #rows > limit then
+    GH.Print("... %d weitere ausgelassen", #rows - limit)
+  end
+  local keys = {}
+  for k in pairs(perRoot) do keys[#keys + 1] = k end
+  table.sort(keys)
+  for _, k in ipairs(keys) do
+    GH.Print("Summe %s: %d", k, perRoot[k])
+  end
+  GH.Print("Gegenstandsdaten noch nicht geladen: %d", pending)
+end
+
+-- Ebene 0 goldener Knopf, Ebene 1 eingerückter Unterknopf, Ebene 2 Textzeile (wie im Auktionshaus)
+local function styleNav(b, node, count)
+  b.node = node
+  local depth = node and node.depth or 0
+  local indent = depth * 10
+  b:SetWidth(NAV_WIDTH - indent)
+  b:ClearAllPoints()
+  b:SetPoint("TOPLEFT", b.slotX + indent, b.slotY)
+  local atlasOk = GH.UI.Style.SetAtlas(b.normal, GH.UI.Style.NAV_ATLAS[math.min(depth, 2)])
+  if not atlasOk then
+    if depth == 0 then
+      b.normal:SetColorTexture(0.2, 0.15, 0.08, 0.95)
+    elseif depth == 1 then
+      b.normal:SetColorTexture(0.13, 0.11, 0.09, 0.95)
+    else
+      b.normal:SetColorTexture(0, 0, 0, 0)
+    end
+  end
+  local label = node and itemTreeLabel(node) or L.FILTER_TYPE_ALL
+  if count then
+    label = string.format("%s |cff888888(%d)|r", label, count)
+  end
+  if depth == 2 then
+    label = "|cff888888-|r " .. label
+  end
+  b:SetText(label)
+  local fs = b:GetFontString()
+  fs:ClearAllPoints()
+  fs:SetPoint("LEFT", 8, 0)
+  fs:SetPoint("RIGHT", -4, 0)
+  local selected = (node and node.key or nil) == state.filter.treeKey
+  b.select:SetShown(selected)
+  if depth == 0 then
+    fs:SetTextColor(1, 0.82, 0)
+  else
+    fs:SetTextColor(0.95, 0.95, 0.95)
+  end
+end
+
+local function renderNav(allRows)
+  tree = tree or GH.ItemTree.Definition()
+  local counts = GH.ItemTree.Count(tree, allRows)
+  local visible = GH.ItemTree.Visible(tree, counts, state.filter.treeKey)
+  -- erster Eintrag ist immer "Alle"
+  local entries = { { node = nil, count = #allRows } }
+  for _, n in ipairs(visible) do
+    entries[#entries + 1] = { node = n, count = counts[n.key] }
+  end
+  local maxOffset = math.max(0, #entries - NAV_SLOTS)
+  state.navOffset = math.max(0, math.min(state.navOffset, maxOffset))
+  for i, b in ipairs(ui.nav) do
+    local e = entries[state.navOffset + i]
+    if e then
+      styleNav(b, e.node, e.count)
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+  if ui.navBar then
+    ui.navBar:Update(state.navOffset, maxOffset)
+  end
+end
+
+----------------------------------------------------------------------
+-- Filter-Menü (wie "Filter" im Auktionshaus)
+----------------------------------------------------------------------
+
+local QUALITY_LABELS = { [0] = "QUALITY_0", "QUALITY_1", "QUALITY_2", "QUALITY_3", "QUALITY_4", "QUALITY_5" }
+
+local function levelBox(parent, onChange)
+  local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+  box:SetSize(34, 20)
+  box:SetAutoFocus(false)
+  box:SetNumeric(true)
+  box:SetMaxLetters(3)
+  box:SetJustifyH("CENTER")
+  box:SetScript("OnTextChanged", function(self, userInput)
+    if userInput then onChange(RF.ParseLevel(self:GetText())) end
+  end)
+  box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  return box
+end
+
+local function check(parent, label, onClick)
+  local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+  cb:SetSize(22, 22)
+  local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  text:SetPoint("LEFT", cb, "RIGHT", 2, 1)
+  text:SetText(label)
+  cb.label = text
+  cb:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
+  return cb
+end
+
+local function createFilterMenu(parent, anchor)
+  local m = CreateFrame("Frame", "GildenHubRecipeFilterMenu", parent, "BackdropTemplate")
+  m:SetSize(220, 262)
+  m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+  m:SetFrameStrata("DIALOG")
+  m:SetBackdrop(GH.UI.BACKDROP)
+  m:SetBackdropColor(0, 0, 0, 0.95)
+  m:SetBackdropBorderColor(0.8, 0.65, 0.3, 1)
+  m:EnableMouse(true)
+  m:Hide()
+
+  local y = -10
+  local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOPLEFT", 12, y)
+  title:SetText(L.FILTER_LEVEL_RANGE)
+
+  y = y - 20
+  m.minBox = levelBox(m, function(v)
+    state.filter.minLevel = v
+    Panel.Refresh()
+  end)
+  m.minBox:SetPoint("TOPLEFT", 16, y)
+  local dash = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  dash:SetPoint("LEFT", m.minBox, "RIGHT", 4, 0)
+  dash:SetText("-")
+  m.maxBox = levelBox(m, function(v)
+    state.filter.maxLevel = v
+    Panel.Refresh()
+  end)
+  m.maxBox:SetPoint("LEFT", dash, "RIGHT", 8, 0)
+
+  y = y - 30
+  m.usable = check(m, L.FILTER_USABLE, function(v)
+    state.filter.usableOnly = v
+    Panel.Refresh()
+  end)
+  m.usable:SetPoint("TOPLEFT", 10, y)
+
+  y = y - 28
+  local qTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  qTitle:SetPoint("TOPLEFT", 12, y)
+  qTitle:SetText(L.FILTER_QUALITY)
+
+  m.quality = {}
+  for _, q in ipairs(RF.QUALITIES) do
+    y = y - 22
+    local cb = check(m, L[QUALITY_LABELS[q]], function(v)
+      state.filter.qualities[q] = v
+      Panel.Refresh()
+    end)
+    cb:SetPoint("TOPLEFT", 10, y)
+    cb.label:SetTextColor(GH.Items.QualityColor(q))
+    m.quality[q] = cb
+  end
+
+  local reset = CreateFrame("Button", nil, m, "UIPanelButtonTemplate")
+  reset:SetSize(110, 20)
+  reset:SetPoint("BOTTOM", 0, 8)
+  reset:SetText(L.FILTER_RESET)
+  reset:SetScript("OnClick", function()
+    local keep = state.filter
+    state.filter = RF.Defaults()
+    state.filter.treeKey = keep.treeKey
+    state.filter.sortKey, state.filter.descending = keep.sortKey, keep.descending
+    Panel.Refresh()
+  end)
+
+  function m:Sync()
+    local f = state.filter
+    self.minBox:SetText(f.minLevel and tostring(f.minLevel) or "")
+    self.maxBox:SetText(f.maxLevel and tostring(f.maxLevel) or "")
+    self.usable:SetChecked(f.usableOnly)
+    for q, cb in pairs(self.quality) do
+      cb:SetChecked(f.qualities[q] ~= false)
+    end
+  end
+
+  return m
+end
+
+----------------------------------------------------------------------
+-- Tooltip: Gegenstand + Materialien + Hersteller
+----------------------------------------------------------------------
+
+local hovered
+
+local function showCompare()
+  local wantCompare = (type(IsModifiedClick) == "function" and IsModifiedClick("COMPAREITEMS"))
+    or (type(GetCVarBool) == "function" and GetCVarBool("alwaysCompareItems"))
+  if wantCompare and type(GameTooltip_ShowCompareItem) == "function" then
+    GameTooltip_ShowCompareItem(GameTooltip)
+  end
+end
+
+local function hideCompare()
+  for _, name in ipairs({ "ShoppingTooltip1", "ShoppingTooltip2" }) do
+    local t = _G[name]
+    if t and t.Hide then t:Hide() end
+  end
+end
+
+function Panel.ShowTooltip(row, d)
+  hovered = row
+  row.ghSkipCraftableLine = true -- „Herstellbar von“ steht hier schon unten
+  GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+  if d.item then
+    if GameTooltip.SetItemByID then
+      GameTooltip:SetItemByID(d.item)
+    else
+      GameTooltip:SetHyperlink("item:" .. d.item)
+    end
+  else
+    GameTooltip:AddLine(d.name)
+  end
+  GameTooltip:AddLine(" ")
+  if d.reagents and #d.reagents > 0 then
+    GameTooltip:AddLine(d.qty and d.qty > 1 and string.format(L.TOOLTIP_REAGENTS_FOR, d.qty) or L.TOOLTIP_REAGENTS)
+    for _, r in ipairs(d.reagents) do
+      local it = GH.Items.Get(r[1])
+      local icon = it.icon and ("|T" .. it.icon .. ":14:14|t ") or ""
+      GameTooltip:AddLine(string.format("  %dx %s%s", r[2], icon, it.name or ("#" .. r[1])), 1, 1, 1)
+    end
+  else
+    GameTooltip:AddLine(L.TOOLTIP_NO_REAGENTS, 0.6, 0.6, 0.6)
+  end
+  GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+  GameTooltip:Show()
+  showCompare()
+end
+
+----------------------------------------------------------------------
+-- Aufbau
+----------------------------------------------------------------------
+
+function Panel.Create(parent)
+  -- Gegenstandsarten-Baum
+  ui.nav = {}
+  local navFrame = CreateFrame("Frame", nil, parent)
+  navFrame:SetPoint("TOPLEFT", 2, -30)
+  navFrame:SetSize(NAV_WIDTH, NAV_SLOTS * NAV_HEIGHT)
+  navFrame:EnableMouseWheel(true)
+  navFrame:SetScript("OnMouseWheel", function(_, delta)
+    state.navOffset = state.navOffset - delta * 2
+    Panel.Refresh()
+  end)
+  for i = 1, NAV_SLOTS do
+    local b = navButton(navFrame)
+    b.slotX, b.slotY = 0, -(i - 1) * NAV_HEIGHT
+    b:SetPoint("TOPLEFT", b.slotX, b.slotY)
+    b:SetScript("OnClick", function(self)
+      local key = self.node and self.node.key or nil
+      -- Klick auf den gewählten Knoten klappt ihn wieder zu (geht eine Ebene hoch)
+      if key and key == state.filter.treeKey then
+        key = self.node.parent and self.node.parent.key or nil
+      end
+      state.filter.treeKey = key
+      ui.table.offset = 0
+      Panel.Refresh()
+    end)
+    ui.nav[i] = b
+  end
+  ui.navBar = GH.UI.Style.ScrollBar(parent, function(offset)
+    state.navOffset = offset
+    Panel.Refresh()
+  end)
+  if ui.navBar then
+    ui.navBar:SetPoint("TOPLEFT", navFrame, "TOPRIGHT", 2, -16)
+    ui.navBar:SetPoint("BOTTOMLEFT", navFrame, "BOTTOMRIGHT", 2, 16)
+  end
+
+  -- Suchleiste
+  local search = W.CreateSearch(parent, L.SEARCH_RECIPE_HINT, 300, function(text)
+    state.query = text
+    if ui.table then ui.table.offset = 0 end
+    Panel.Refresh()
+  end)
+  search:SetPoint("TOPLEFT", NAV_WIDTH + 30, -2)
+
+  local filterButton = W.CreateFilterButton(parent, L.FILTER_BUTTON)
+  filterButton:SetPoint("LEFT", search, "RIGHT", 12, 0)
+  ui.filterButton = filterButton
+  ui.menu = createFilterMenu(parent, filterButton)
+  filterButton:SetScript("OnClick", function()
+    if ui.menu:IsShown() then
+      ui.menu:Hide()
+    else
+      ui.menu:Sync()
+      ui.menu:Show()
+    end
+  end)
+  parent:HookScript("OnHide", function() ui.menu:Hide() end)
+
+  -- Tabelle
+  ui.table = W.CreateTable(parent, {
+    { key = "name", label = L.COL_RECIPE, width = 224 },
+    { key = "reqLevel", label = L.COL_REQLEVEL, width = 44 },
+    { key = "ilvl", label = L.COL_ILVL, width = 44 },
+    { key = "prof", label = L.COL_PROFESSION, width = 100 },
+    { key = "crafters", label = L.COL_CRAFTERS, width = 150 },
+  }, {
+    x = NAV_WIDTH + 26, y = -30, numRows = 19,
+    onSort = function(key)
+      local f = state.filter
+      if f.sortKey == key then
+        f.descending = not f.descending
+      else
+        f.sortKey, f.descending = key, false
+      end
+      Panel.Refresh()
+    end,
+    onEnter = Panel.ShowTooltip,
+    onLeave = function()
+      hovered = nil
+      hideCompare()
+    end,
+  })
+
+  -- Vergleich ein-/ausblenden, wenn Umschalt gedrückt oder losgelassen wird
+  GH.RegisterEvent("MODIFIER_STATE_CHANGED", function()
+    if hovered and hovered:IsShown() and hovered.data and GameTooltip:IsOwned(hovered) then
+      hideCompare()
+      Panel.ShowTooltip(hovered, hovered.data)
+    end
+  end)
+end
+
+local function fill(row, d)
+  local c = row.cells
+  local icon = d.icon and ("|T" .. d.icon .. ":16:16|t ") or ""
+  c.name:SetText(icon .. d.name)
+  c.name:SetTextColor(GH.Items.QualityColor(d.quality or 1))
+  c.reqLevel:SetText(d.reqLevel and d.reqLevel > 0 and tostring(d.reqLevel) or "")
+  c.ilvl:SetText(d.ilvl and d.ilvl > 0 and tostring(d.ilvl) or "")
+  c.prof:SetText(d.prof)
+  c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
+end
+
+function Panel.Refresh()
+  if not ui.table or not GH.store then
+    return
+  end
+  local all = Panel.BuildRows()
+  tree = tree or GH.ItemTree.Definition()
+  if state.filter.treeKey and not tree.byKey[state.filter.treeKey] then
+    state.filter.treeKey = nil
+  end
+  state.filter.treeNode = state.filter.treeKey and tree.byKey[state.filter.treeKey] or nil
+  renderNav(all)
+  local rows = RF.Apply(all, state.filter, playerLevel())
+  ui.table:SetData(rows, fill, L.NO_RECIPES)
+  ui.table:SetSortIndicator(state.filter.sortKey, state.filter.descending)
+  local ftext = RF.IsActive(state.filter) and L.FILTER_BUTTON_ACTIVE or L.FILTER_BUTTON
+  ui.filterButton:SetText(ui.filterButton.arrow and ftext or (ftext .. " >"))
+  GH.UI.SetStatus(string.format(L.STATUS_RECIPES, #rows))
+end

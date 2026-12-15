@@ -18,6 +18,7 @@ local special = {
   GetChecked = function(self) return rawget(self, "_checked") end,
   SetChecked = function(self, v) rawset(self, "_checked", v) end,
   GetPoint = function() return "CENTER", nil, "CENTER", 10, 20 end,
+  GetFrameLevel = function() return 1 end,
   SetScript = function(self, name, fn) rawset(self, "script_" .. name, fn) end,
   GetScript = function(self, name) return rawget(self, "script_" .. name) end,
 }
@@ -84,11 +85,12 @@ describe("Addon lädt in Schein-Umgebung", function()
       C_Timer = { After = function(_, fn) fn() end },
       C_GuildInfo = { GuildRoster = function() _G._rosterRequests = (_G._rosterRequests or 0) + 1 end },
       GetGuildInfo = function() return "Die Testgilde" end,
-      GetNumGuildMembers = function() return 3, 1 end,
+      GetNumGuildMembers = function() return 4, 2 end,
       GetGuildRosterInfo = function(i)
         local r = ({
           { "Anna Beispiel", "Gildenmeister", 0, 60, "Magierin", "Sturmwind", "Alchemie 300", "", true, 0, "MAGE" },
           { "Bernd von Testhausen", "Offizier", 1, 42, "Krieger", "", "", "", false, 0, "WARRIOR" },
+          { "Pét Nat", "Offizier", 1, 57, "Jäger", "Orgrimmar", "", "", true, 0, "HUNTER" },
           { "Carla Muster", "Mitglied", 4, 12, "Priesterin", "", "", "", false, 0, "PRIEST" },
         })[i]
         return unpack(r)
@@ -120,6 +122,30 @@ describe("Addon lädt in Schein-Umgebung", function()
           return ids
         end,
         GetRecipeInfo = function(id) return { recipeID = id, name = "R" .. id, learned = id % 2 == 0 } end,
+        GetRecipeSchematic = function(id)
+          return { recipeID = id, outputItemID = 5000 + id, quantityMin = 1, reagentSlotSchematics = {
+            { reagentType = 1, quantityRequired = 4, reagents = { { itemID = 900 } } },
+            { reagentType = 0, quantityRequired = 1, reagents = { { itemID = 901 } } }, -- optional, wird ignoriert
+          } }
+        end,
+      },
+      C_Spell = { GetSpellName = function(id) return "Spell" .. id end },
+      C_Item = {
+        GetItemInfo = function(id)
+          if id == 900 then return "Leichtes Leder", "link900", 1, 5, 0, "", "", 20, "", 111, 0, 7, 6 end
+          if id >= 7000 then return "Item" .. id, "link" .. id, 2, 20, 15, "", "", 1, "", 222, 0, 4, 2 end
+          return nil
+        end,
+        GetItemInfoInstant = function(id) return id, "", "", "", 333, 15, 0 end,
+        RequestLoadItemDataByID = function() _G._itemRequests = (_G._itemRequests or 0) + 1 end,
+        GetItemClassInfo = function(c) return "Klasse" .. c end,
+        GetItemQualityColor = function() return 0.1, 0.2, 0.3 end,
+      },
+      C_PlayerInfo = { CanUseItem = function() return true end },
+      UnitLevel = function() return 57 end,
+      Enum = { TooltipDataType = { Item = 0 } },
+      TooltipDataProcessor = {
+        AddTooltipPostCall = function(_, fn) _G._tooltipFn = fn end,
       },
     }
     for k, v in pairs(G) do
@@ -133,7 +159,7 @@ describe("Addon lädt in Schein-Umgebung", function()
       _G[k] = v or nil
     end
     _G.LibStub, _G.GildenHub, _G.GildenHubDB, _G._rosterRequests = nil, nil, nil, nil
-    _G._tsOpen, _G._tsLinked, _G._tsCount = nil, nil, nil
+    _G._tsOpen, _G._tsLinked, _G._tsCount, _G._tooltipFn, _G._itemRequests = nil, nil, nil, nil, nil
   end)
 
   it("lädt alle Dateien, initialisiert die DB und reagiert auf Befehle", function()
@@ -201,7 +227,7 @@ describe("Addon lädt in Schein-Umgebung", function()
     -- Mitglieder-Tab zeigt die Zeilen
     local rows = ns.UI.panels.members
     assert.are.equal("members", ns.UI.activeTab)
-    assert.are.equal("3 Mitglieder, 1 online · 0 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
+    assert.are.equal("4 Mitglieder, 2 online · 1 von 4 nutzen GildenHub", ns.UI.frame.status:GetText())
     rows.state.sortKey = "lastSeen"
     rows.Refresh()
     local firstRow = ns.UI.frame.contents.members -- Inhalte sind gebaut
@@ -212,7 +238,7 @@ describe("Addon lädt in Schein-Umgebung", function()
     slash("debug roster")
     report = table.concat(printed, "\n", before + 1)
     assert.matches('"Bernd von Testhausen"', report)
-    assert.matches("Gespeichert: 3 Mitglieder, 1 online", report)
+    assert.matches("Gespeichert: 4 Mitglieder, 2 online", report)
 
     -- M2: Berufe beim Login gespeichert, eigener Name aus UnitFullName
     local me = chars["Pét Nat"]
@@ -254,10 +280,80 @@ describe("Addon lädt in Schein-Umgebung", function()
     assert.matches("GetAllRecipeIDs: 20 gesamt, 10 gelernt", report)
     assert.matches("Gespeichert: Alchemie", report)
 
+    -- M3: Namens-Cache, Tabs, Suche, Tooltip
+    assert.are.equal("R2002", ns.db.recipeInfo[2002].name)
+    assert.are.equal(7002, ns.db.recipeInfo[2002].item)
+    ns.UI.SelectTab("professions")
+    assert.matches("Berufe in der Gilde", ns.UI.frame.status:GetText())
+    ns.UI.SelectTab("recipes")
+    assert.matches("Rezepte gefunden", ns.UI.frame.status:GetText())
+    ns.UI.panels.recipes.state.query = "r2004"
+    ns.UI.panels.recipes.Refresh()
+    assert.are.equal("1 Rezepte gefunden", ns.UI.frame.status:GetText())
+    local added
+    local tip = { AddLine = function(_, text) added = text end }
+    _G.GameTooltip = tip
+    _G._tooltipFn(tip, { id = 7004 })
+    assert.matches("Herstellbar von:.*Pét Nat", added)
+    added = nil
+    _G._tooltipFn(tip, { id = 1 })
+    assert.is_nil(added)
+    -- Rezepte-Tab: Reagenzien, Gegenstandsdaten, Filter, Tooltip
+    assert.are.same({ { 900, 4 } }, ns.db.recipeInfo[2004].reagents)
+    local panel = ns.UI.panels.recipes
+    panel.state.query = ""
+    panel.Refresh()
+    assert.are.equal("5 Rezepte gefunden", ns.UI.frame.status:GetText())
+    local built = panel.BuildRows()
+    assert.are.equal(20, built[1].ilvl)
+    assert.are.equal(15, built[1].reqLevel)
+    assert.are.equal(4, built[1].classID)
+    panel.state.filter.maxLevel = 10
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.maxLevel = nil
+    panel.state.filter.qualities[2] = false
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.qualities[2] = true
+    panel.state.filter.classID = 7
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.classID = nil
+    panel.state.filter.treeKey = "consumable"
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.treeKey = "armor"
+    panel.Refresh()
+    assert.are.equal("5 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.treeKey = nil
+    panel.state.filter.sortKey = "ilvl"
+    panel.Refresh()
+    before = #printed
+    slash("debug items")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("Gegenstandsarten %(5 Rezepte%)", report)
+    assert.matches("Summe armor: 5", report)
+    before = #printed
+    slash("debug ui")
+    assert.matches("UI%-Vorlagen", table.concat(printed, "\n", before + 1))
+
+    local lines, itemShown = {}, nil
+    _G.GameTooltip = setmetatable({
+      AddLine = function(_, text) lines[#lines + 1] = text end,
+      SetItemByID = function(_, id) itemShown = id end,
+    }, { __index = function() return function() end end })
+    panel.ShowTooltip({}, built[1])
+    assert.are.equal(built[1].item, itemShown)
+    local tipText = table.concat(lines, "\n")
+    assert.matches("Materialien", tipText)
+    assert.matches("4x |T111:14:14|t Leichtes Leder", tipText, 1, true)
+    ns.UI.SelectTab("members")
+
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet
-    _G.GetNumGuildMembers = function() return 2, 1 end
+    _G.GetNumGuildMembers = function() return 3, 2 end
     onEvent(eventFrame, "GUILD_ROSTER_UPDATE")
     assert.is_false(chars["Carla Muster"].inGuild)
-    assert.are.equal("2 Mitglieder, 1 online · 0 von 2 nutzen GildenHub", ns.UI.frame.status:GetText())
+    assert.are.equal("3 Mitglieder, 2 online · 1 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
   end)
 end)
