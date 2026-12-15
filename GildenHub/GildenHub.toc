@@ -1,0 +1,29 @@
+## Interface: 16001
+## Title: GildenHub
+## Notes: Guild hub: characters, professions, recipes and crafting orders.
+## Notes-deDE: Gildenübersicht: Charaktere, Berufe, Rezepte und Aufträge.
+## Author: Max
+## Version: 0.0.1
+## Category: Guild
+## IconTexture: Interface\Icons\INV_Misc_Book_09
+## AddonCompartmentFunc: GildenHub_OnAddonCompartmentClick
+## SavedVariables: GildenHubDB
+
+# Bibliotheken (nur die vier erlaubten, siehe CLAUDE.md)
+Libs\LibStub\LibStub.lua
+Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
+Libs\LibDataBroker-1.1\LibDataBroker-1.1.lua
+Libs\LibDBIcon-1.0\LibDBIcon-1.0.lua
+
+# Sprachen (enUS ist Basis und Rückfallebene)
+Locales\enUS.lua
+Locales\deDE.lua
+
+# Reine Logik ohne WoW-API
+Model\Locale.lua
+Model\Store.lua
+
+# Kern und Oberfläche
+Core.lua
+UI\Main.lua
+UI\Minimap.lua
