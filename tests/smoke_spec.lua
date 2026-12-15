@@ -149,6 +149,7 @@ describe("Addon lädt in Schein-Umgebung", function()
         RequestLoadItemDataByID = function() _G._itemRequests = (_G._itemRequests or 0) + 1 end,
         GetItemClassInfo = function(c) return "Klasse" .. c end,
         GetItemQualityColor = function() return 0.1, 0.2, 0.3 end,
+        GetItemCount = function(id) return id == 900 and (_G._bag900 or 0) or 0 end,
       },
       C_PlayerInfo = { CanUseItem = function() return true end },
       UnitLevel = function() return 57 end,
@@ -380,6 +381,27 @@ describe("Addon lädt in Schein-Umgebung", function()
     local tipText = table.concat(lines, "\n")
     assert.matches("Materialien", tipText)
     assert.matches("4x |T111:14:14|t Leichtes Leder", tipText, 1, true)
+
+    -- Detailansicht: Klick klappt Materialien mit Vorhanden / Benötigt auf
+    local first = panel.BuildRows()[1]
+    panel.ToggleDetail(first)
+    local data = panel.state.expanded and ns.UI.panels.recipes
+    assert.is_truthy(data)
+    local details = panel.DetailRows(first)
+    assert.are.equal("header", details[1].detail)
+    assert.are.same({ 900, 4, 0, false }, { details[2].itemID, details[2].need, details[2].have, details[2].ok })
+    assert.are.equal("7 Rezepte gefunden", ns.UI.frame.status:GetText())
+    -- Filter „Material vorhanden“ und Taschen-Update
+    panel.state.filter.materialsOnly = true
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    _G._bag900 = 4
+    onEvent(eventFrame, "BAG_UPDATE_DELAYED")
+    assert.are.equal("7 Rezepte gefunden", ns.UI.frame.status:GetText())
+    assert.is_true(panel.DetailRows(first)[2].ok)
+    panel.state.filter.materialsOnly = false
+    panel.ToggleDetail(first)
+    assert.is_nil(panel.state.expanded)
     ns.UI.SelectTab("members")
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet

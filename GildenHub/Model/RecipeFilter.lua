@@ -19,14 +19,14 @@ function RecipeFilter.Defaults()
     q[v] = true
   end
   return {
-    minLevel = nil, maxLevel = nil, usableOnly = false, qualities = q,
+    minLevel = nil, maxLevel = nil, usableOnly = false, materialsOnly = false, qualities = q,
     profession = nil, classID = nil, sortKey = "name", descending = false,
   }
 end
 
 -- Ist der Filter vom Standard abweichend? (für die Anzeige am Filter-Knopf)
 function RecipeFilter.IsActive(f)
-  if f.minLevel or f.maxLevel or f.usableOnly then
+  if f.minLevel or f.maxLevel or f.usableOnly or f.materialsOnly then
     return true
   end
   for _, v in ipairs(RecipeFilter.QUALITIES) do
@@ -35,6 +35,24 @@ function RecipeFilter.IsActive(f)
     end
   end
   return false
+end
+
+-- Materialbedarf gegen den Tascheninhalt prüfen.
+-- reagents: { {itemID, Anzahl}, ... } ; count(itemID) -> Anzahl in der Tasche
+-- Rückgabe: genug (true/false, nil wenn Materialien unbekannt), Liste { itemID, need, have, ok }
+function RecipeFilter.Materials(reagents, count)
+  if type(reagents) ~= "table" or #reagents == 0 then
+    return nil, {}
+  end
+  local all, list = true, {}
+  for _, r in ipairs(reagents) do
+    local need = tonumber(r[2]) or 0
+    local have = tonumber(count(r[1])) or 0
+    local ok = have >= need
+    if not ok then all = false end
+    list[#list + 1] = { itemID = r[1], need = need, have = have, ok = ok }
+  end
+  return all, list
 end
 
 -- Text aus einem Zahlenfeld in eine Zahl oder nil umwandeln
@@ -74,6 +92,10 @@ function RecipeFilter.Matches(row, f, playerLevel)
     if row.canUse == false then
       return false
     end
+  end
+  -- „Material vorhanden“: nur Rezepte, deren Materialien für einmal Herstellen in der Tasche sind
+  if f.materialsOnly and row.hasMaterials ~= true then
+    return false
   end
   if row.quality ~= nil and f.qualities and f.qualities[row.quality] == false then
     return false

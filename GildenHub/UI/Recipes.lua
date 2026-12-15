@@ -51,6 +51,7 @@ function Panel.BuildRows()
       row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
       row.canUse = GH.Items.CanUse(row.item)
     end
+    row.hasMaterials = RF.Materials(row.reagents, GH.Items.BagCount)
   end
   return rows
 end
@@ -239,7 +240,7 @@ end
 
 local function createFilterMenu(parent, anchor)
   local m = CreateFrame("Frame", "GildenHubRecipeFilterMenu", parent, "BackdropTemplate")
-  m:SetSize(220, 262)
+  m:SetSize(220, 284)
   m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
   m:SetFrameStrata("DIALOG")
   m:SetBackdrop(GH.UI.BACKDROP)
@@ -275,6 +276,14 @@ local function createFilterMenu(parent, anchor)
   end)
   m.usable:SetPoint("TOPLEFT", 10, y)
 
+  y = y - 22
+  m.materials = check(m, L.FILTER_MATERIALS, function(v)
+    state.filter.materialsOnly = v
+    if ui.table then ui.table.offset = 0 end
+    Panel.Refresh()
+  end)
+  m.materials:SetPoint("TOPLEFT", 10, y)
+
   y = y - 28
   local qTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   qTitle:SetPoint("TOPLEFT", 12, y)
@@ -309,6 +318,7 @@ local function createFilterMenu(parent, anchor)
     self.minBox:SetText(f.minLevel and tostring(f.minLevel) or "")
     self.maxBox:SetText(f.maxLevel and tostring(f.maxLevel) or "")
     self.usable:SetChecked(f.usableOnly)
+    self.materials:SetChecked(f.materialsOnly)
     for q, cb in pairs(self.quality) do
       cb:SetChecked(f.qualities[q] ~= false)
     end
@@ -339,6 +349,20 @@ local function hideCompare()
 end
 
 function Panel.ShowTooltip(row, d)
+  if d.detail then
+    -- Material-Zeile: Tooltip des Materials
+    hovered = nil
+    if d.detail == "reagent" then
+      GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+      if GameTooltip.SetItemByID then
+        GameTooltip:SetItemByID(d.itemID)
+      else
+        GameTooltip:SetHyperlink("item:" .. d.itemID)
+      end
+      GameTooltip:Show()
+    end
+    return
+  end
   hovered = row
   row.ghSkipCraftableLine = true -- „Herstellbar von“ steht hier schon unten
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
@@ -357,7 +381,9 @@ function Panel.ShowTooltip(row, d)
     for _, r in ipairs(d.reagents) do
       local it = GH.Items.Get(r[1])
       local icon = it.icon and ("|T" .. it.icon .. ":14:14|t ") or ""
-      GameTooltip:AddLine(string.format("  %dx %s%s", r[2], icon, it.name or ("#" .. r[1])), 1, 1, 1)
+      local have = GH.Items.BagCount(r[1])
+      local color = have >= r[2] and "|cff40ff40" or "|cffff4040"
+      GameTooltip:AddLine(string.format("  %dx %s%s  %s(%d)|r", r[2], icon, it.name or ("#" .. r[1]), color, have), 1, 1, 1)
     end
   else
     GameTooltip:AddLine(L.TOOLTIP_NO_REAGENTS, 0.6, 0.6, 0.6)
@@ -430,6 +456,7 @@ function Panel.Create(parent)
   parent:HookScript("OnHide", function() ui.menu:Hide() end)
 
   -- Tabelle
+  ui.nameWidth, ui.tableWidth = 224 - 6, 224 + 44 + 44 + 100 + 150
   ui.table = W.CreateTable(parent, {
     { key = "name", label = L.COL_RECIPE, width = 224 },
     { key = "reqLevel", label = L.COL_REQLEVEL, width = 44 },
@@ -448,6 +475,9 @@ function Panel.Create(parent)
       Panel.Refresh()
     end,
     onEnter = Panel.ShowTooltip,
+    onClick = function(_, d)
+      Panel.ToggleDetail(d)
+    end,
     onLeave = function()
       hovered = nil
       hideCompare()
@@ -463,8 +493,84 @@ function Panel.Create(parent)
   end)
 end
 
+----------------------------------------------------------------------
+-- Detailansicht: Klick auf eine Zeile klappt darunter die Materialien auf
+----------------------------------------------------------------------
+
+-- Zeilen für die aufgeklappte Detailansicht (Überschrift + je Material eine Zeile)
+function Panel.DetailRows(d)
+  local out = {}
+  local _, list = RF.Materials(d.reagents, GH.Items.BagCount)
+  if #list == 0 then
+    out[1] = { detail = "info", parent = d, text = L.TOOLTIP_NO_REAGENTS }
+    return out
+  end
+  out[1] = {
+    detail = "header", parent = d,
+    text = d.qty and d.qty > 1 and string.format(L.DETAIL_REAGENTS_FOR, d.qty) or L.DETAIL_REAGENTS,
+  }
+  for _, m in ipairs(list) do
+    out[#out + 1] = { detail = "reagent", parent = d, itemID = m.itemID, need = m.need, have = m.have, ok = m.ok }
+  end
+  return out
+end
+
+function Panel.ToggleDetail(d)
+  local id = d.detail and d.parent.id or d.id
+  state.expanded = state.expanded ~= id and id or nil
+  if d.detail then
+    state.expanded = nil
+  end
+  state.scrollToDetail = state.expanded ~= nil
+  Panel.Refresh()
+end
+
+local function rowTexture(row, key, layer, r, g, b, a)
+  local t = row[key]
+  if not t then
+    t = row:CreateTexture(nil, layer)
+    t:SetAllPoints()
+    t:SetColorTexture(r, g, b, a)
+    row[key] = t
+  end
+  return t
+end
+
+local function fillDetail(row, d)
+  local c = row.cells
+  for key, cell in pairs(c) do
+    if key ~= "name" then cell:SetText("") end
+  end
+  c.name:SetWidth(ui.tableWidth - 30)
+  rowTexture(row, "ghDetailBg", "BACKGROUND", 0, 0, 0, 0.55):Show()
+  if d.detail == "reagent" then
+    local it = GH.Items.Get(d.itemID)
+    local icon = it.icon and ("|T" .. it.icon .. ":14:14|t ") or ""
+    local color = d.ok and "|cff40ff40" or "|cffff4040"
+    c.name:SetText(string.format("      %s%s  %s%d / %d|r", icon, it.name or ("#" .. d.itemID), color, d.have, d.need))
+    c.name:SetTextColor(1, 1, 1)
+  else
+    c.name:SetText("    " .. d.text)
+    if d.detail == "header" then
+      c.name:SetTextColor(1, 0.82, 0)
+    else
+      c.name:SetTextColor(0.6, 0.6, 0.6)
+    end
+  end
+end
+
 local function fill(row, d)
   local c = row.cells
+  if row.ghSelected then row.ghSelected:Hide() end
+  if d.detail then
+    fillDetail(row, d)
+    return
+  end
+  if row.ghDetailBg then row.ghDetailBg:Hide() end
+  c.name:SetWidth(ui.nameWidth)
+  if state.expanded == d.id then
+    rowTexture(row, "ghSelected", "BACKGROUND", 1, 0.82, 0, 0.15):Show()
+  end
   local icon = d.icon and ("|T" .. d.icon .. ":16:16|t ") or ""
   c.name:SetText(icon .. d.name)
   c.name:SetTextColor(GH.Items.QualityColor(d.quality or 1))
@@ -486,9 +592,33 @@ function Panel.Refresh()
   state.filter.treeNode = state.filter.treeKey and tree.byKey[state.filter.treeKey] or nil
   renderNav(all)
   local rows = RF.Apply(all, state.filter, playerLevel())
+  local count = #rows
+  local expandedAt, extras
+  if state.expanded then
+    -- Detailzeilen direkt unter dem aufgeklappten Rezept einfügen
+    for i, r in ipairs(rows) do
+      if r.id == state.expanded then
+        extras = Panel.DetailRows(r)
+        for j, extra in ipairs(extras) do
+          table.insert(rows, i + j, extra)
+        end
+        expandedAt = i
+        break
+      end
+    end
+  end
+  -- aufgeklappte Details ganz sichtbar machen
+  if expandedAt and state.scrollToDetail then
+    local t = ui.table
+    local last = expandedAt + #extras
+    if last > t.offset + t.numRows then
+      t.offset = math.min(expandedAt - 1, last - t.numRows)
+    end
+  end
+  state.scrollToDetail = nil
   ui.table:SetData(rows, fill, L.NO_RECIPES)
   ui.table:SetSortIndicator(state.filter.sortKey, state.filter.descending)
   local ftext = RF.IsActive(state.filter) and L.FILTER_BUTTON_ACTIVE or L.FILTER_BUTTON
   ui.filterButton:SetText(ui.filterButton.arrow and ftext or (ftext .. " >"))
-  GH.UI.SetStatus(string.format(L.STATUS_RECIPES, #rows))
+  GH.UI.SetStatus(string.format(L.STATUS_RECIPES, count))
 end
