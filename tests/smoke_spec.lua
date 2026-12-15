@@ -401,6 +401,28 @@ describe("Addon lädt in Schein-Umgebung", function()
     onEvent(eventFrame, "BAG_UPDATE_DELAYED")
     assert.are.equal("7 Rezepte gefunden", ns.UI.frame.status:GetText())
     assert.is_true(panel.DetailRows(first)[2].ok)
+    -- ohne Preis-Addon: Hinweis statt Preis
+    local rowsNoPrice = panel.DetailRows(first)
+    assert.are.equal("info", rowsNoPrice[#rowsNoPrice].detail)
+    -- AH-Preise über Auctionator: Material 900 kostet 50c, Ergebnis 1g
+    _G.Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(caller, id)
+      assert.are.equal("GildenHub", caller)
+      if id == 900 then return 50 end
+      if id == first.item then return 10000 end
+    end } } }
+    local priced = panel.DetailRows(first)
+    assert.are.equal(50, priced[2].unit)
+    assert.are.equal(200, priced[2].total)
+    assert.are.equal("sum", priced[3].detail)
+    assert.are.equal(200, priced[3].value)
+    assert.are.equal(10000, priced[4].value)
+    assert.are.equal("profit", priced[5].detail)
+    assert.are.equal(9800, priced[5].value)
+    panel.Refresh()
+    before = #printed
+    slash("debug prices")
+    assert.matches("Verfügbar: Auctionator", table.concat(printed, "\n", before + 1))
+    _G.Auctionator = nil
     panel.state.filter.materialsOnly = false
     panel.ToggleDetail(first)
     assert.is_nil(panel.state.expanded)

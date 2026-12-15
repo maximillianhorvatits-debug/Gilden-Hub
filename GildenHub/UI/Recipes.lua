@@ -471,6 +471,25 @@ function Panel.ShowTooltip(row, d)
   else
     GameTooltip:AddLine(L.TOOLTIP_NO_REAGENTS, 0.6, 0.6, 0.6)
   end
+  -- Auktionshaus: Materialkosten, Preis des Ergebnisses, Gewinn
+  if #GH.Prices.Available() > 0 then
+    local p = GH.PricesScan.ForRecipe(d)
+    if d.reagents and #d.reagents > 0 then
+      GameTooltip:AddDoubleLine(L.PRICE_COST, GH.PricesScan.Money(p.cost), 1, 0.82, 0, 1, 1, 1)
+    end
+    if d.item then
+      GameTooltip:AddDoubleLine(L.PRICE_RESULT, GH.PricesScan.Money(p.itemPrice and p.itemPrice * p.qty), 1, 0.82, 0,
+        1, 1, 1)
+    end
+    if p.profit then
+      local label = p.profit >= 0 and L.PRICE_PROFIT or L.PRICE_LOSS
+      local r, g = p.profit >= 0 and 0.25 or 1, p.profit >= 0 and 1 or 0.25
+      GameTooltip:AddDoubleLine(label, GH.PricesScan.Money(math.abs(p.profit)), 1, 0.82, 0, r, g, 0.25)
+    end
+    if p.sources ~= "" then
+      GameTooltip:AddLine(string.format(L.PRICE_SOURCE, p.sources), 0.6, 0.6, 0.6)
+    end
+  end
   if d.missing then
     GameTooltip:AddLine(d.prof .. ": " .. L.NOBODY_CAN, 1, 0.3, 0.3, true)
     if d.reqSkill then
@@ -563,6 +582,7 @@ function Panel.Create(parent)
 
   -- Tabelle
   ui.nameWidth, ui.tableWidth = 224 - 6, 224 + 44 + 44 + 100 + 150
+  ui.priceNameWidth = 224 + 44 + 44 - 6
   ui.table = W.CreateTable(parent, {
     { key = "name", label = L.COL_RECIPE, width = 224 },
     { key = "reqLevel", label = L.COL_REQLEVEL, width = 44 },
@@ -611,12 +631,33 @@ function Panel.DetailRows(d)
     out[1] = { detail = "info", parent = d, text = L.TOOLTIP_NO_REAGENTS }
     return out
   end
+  local prices = GH.PricesScan.ForRecipe(d)
+  local hasSource = #GH.Prices.Available() > 0
   out[1] = {
     detail = "header", parent = d,
     text = d.qty and d.qty > 1 and string.format(L.DETAIL_REAGENTS_FOR, d.qty) or L.DETAIL_REAGENTS,
+    col2 = hasSource and L.PRICE_UNIT or nil, col3 = hasSource and L.PRICE_TOTAL or nil,
   }
-  for _, m in ipairs(list) do
-    out[#out + 1] = { detail = "reagent", parent = d, itemID = m.itemID, need = m.need, have = m.have, ok = m.ok }
+  for i, m in ipairs(list) do
+    local p = prices.list[i] or {}
+    out[#out + 1] = { detail = "reagent", parent = d, itemID = m.itemID, need = m.need, have = m.have, ok = m.ok,
+      unit = p.unit, total = p.total, priced = hasSource }
+  end
+  -- Auktionshaus: Materialkosten, Preis des Ergebnisses, Gewinn
+  if not hasSource then
+    out[#out + 1] = { detail = "info", parent = d, text = L.NO_PRICE_SOURCE }
+    return out
+  end
+  out[#out + 1] = { detail = "sum", parent = d, text = prices.missing > 0
+    and string.format(L.PRICE_COST_PARTIAL, prices.missing) or L.PRICE_COST, value = prices.cost }
+  if d.item then
+    local label = prices.qty > 1 and string.format(L.PRICE_RESULT_QTY, prices.qty) or L.PRICE_RESULT
+    out[#out + 1] = { detail = "sum", parent = d, text = label,
+      value = prices.itemPrice and prices.itemPrice * prices.qty or nil }
+    if prices.profit then
+      out[#out + 1] = { detail = "profit", parent = d, text = prices.profit >= 0 and L.PRICE_PROFIT or L.PRICE_LOSS,
+        value = prices.profit }
+    end
   end
   return out
 end
@@ -642,12 +683,21 @@ local function rowTexture(row, key, layer, r, g, b, a)
   return t
 end
 
+local function money(v)
+  return GH.PricesScan.Money(v)
+end
+
 local function fillDetail(row, d)
   local c = row.cells
   for key, cell in pairs(c) do
     if key ~= "name" then cell:SetText("") end
   end
-  c.name:SetWidth(ui.tableWidth - 30)
+  -- Name über Rezept, Stufe und GS; Beruf-Spalte = Stückpreis, Hersteller-Spalte = Summe (rechtsbündig)
+  c.name:SetWidth(ui.priceNameWidth)
+  c.prof:SetJustifyH("RIGHT")
+  c.crafters:SetJustifyH("RIGHT")
+  c.prof:SetTextColor(1, 1, 1)
+  c.crafters:SetTextColor(1, 1, 1)
   rowTexture(row, "ghDetailBg", "BACKGROUND", 0, 0, 0, 0.55):Show()
   if d.detail == "reagent" then
     local it = GH.Items.Get(d.itemID)
@@ -655,12 +705,27 @@ local function fillDetail(row, d)
     local color = d.ok and "|cff40ff40" or "|cffff4040"
     c.name:SetText(string.format("      %s%s  %s%d / %d|r", icon, it.name or ("#" .. d.itemID), color, d.have, d.need))
     c.name:SetTextColor(1, 1, 1)
+    if d.priced then
+      c.prof:SetText(d.unit and money(d.unit) or "|cff888888-|r")
+      c.crafters:SetText(d.total and money(d.total) or "|cff888888" .. GH.L.NO_AH_PRICE .. "|r")
+    end
+  elseif d.detail == "sum" or d.detail == "profit" then
+    c.name:SetText("    " .. d.text)
+    c.name:SetTextColor(1, 0.82, 0)
+    local text = d.value and money(math.abs(d.value)) or ("|cff888888" .. GH.L.NO_AH_PRICE .. "|r")
+    if d.detail == "profit" then
+      text = (d.value >= 0 and "|cff40ff40+|r " or "|cffff4040-|r ") .. text
+    end
+    c.crafters:SetText(text)
   else
     c.name:SetText("    " .. d.text)
     if d.detail == "header" then
       c.name:SetTextColor(1, 0.82, 0)
+      c.prof:SetText(d.col2 and ("|cffffd100" .. d.col2 .. "|r") or "")
+      c.crafters:SetText(d.col3 and ("|cffffd100" .. d.col3 .. "|r") or "")
     else
       c.name:SetTextColor(0.6, 0.6, 0.6)
+      c.name:SetWidth(ui.tableWidth - 30)
     end
   end
 end
@@ -674,6 +739,8 @@ local function fill(row, d)
   end
   if row.ghDetailBg then row.ghDetailBg:Hide() end
   c.name:SetWidth(ui.nameWidth)
+  c.prof:SetJustifyH("LEFT")
+  c.crafters:SetJustifyH("LEFT")
   if state.expanded == d.id then
     rowTexture(row, "ghSelected", "BACKGROUND", 1, 0.82, 0, 0.15):Show()
   end

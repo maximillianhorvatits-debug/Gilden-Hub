@@ -239,6 +239,7 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG_UI)
   GH.Print(L.HELP_DEBUG_SYNC)
   GH.Print(L.HELP_DEBUG_MISSING)
+  GH.Print(L.HELP_DEBUG_PRICES)
   GH.Print(L.HELP_SYNC)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
@@ -254,6 +255,8 @@ local commands = {
       GH.Professions.DebugReport()
     elseif arg == "items" then
       GH.UI.panels.recipes.DebugItems()
+    elseif arg == "prices" then
+      GH.PricesScan.DebugReport()
     elseif arg == "missing" then
       GH.Professions.DebugMissing()
     elseif arg == "sync" then
