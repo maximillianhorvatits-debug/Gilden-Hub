@@ -1,0 +1,23 @@
+local _, GH = ...
+GH.L = {
+  HELP_HEADER = "Commands (debug build):",
+  HELP_DEBUG = "/gh debug - run all probes (info, api, roster, prof)",
+  HELP_SECTIONS = "/gh debug info | api | roster | prof - run a single probe",
+  HELP_WATCH = "/gh debug watch - log every game event on/off (find camp/profession events)",
+  HELP_PING = "/gh debug ping - send a test addon message to the guild",
+  HELP_SHOW = "/gh debug show - open a window with everything recorded (Ctrl+A, Ctrl+C)",
+  HELP_CLEAR = "/gh debug clear - delete recorded debug data",
+  MORE_LINES = "... %d more lines. Full output: /gh debug show",
+  SAVED = "Saved. After /reload it is also in WTF\\Account\\<Account>\\SavedVariables\\GildenHub.lua",
+  CLEARED = "Debug data deleted.",
+  WATCH_ON = "Event watch ON. Open profession/camp windows now, then type /gh debug watch again.",
+  WATCH_OFF = "Event watch OFF. %d different events recorded.",
+  WATCH_MISSING = "RegisterAllEvents is not available in this client.",
+  RECIPES_CAPTURED = "Recipes captured: %s - %d total, %d learned (source: %s)",
+  ROSTER_RETRY = "Roster was empty, requested it from the server. Retrying automatically when it arrives.",
+  PING_SENT = "Ping sent. Result: %s",
+  PING_RECEIVED = "Addon message received from %s via %s: %s",
+  UNKNOWN = "Unknown command. Type /gh for help.",
+  WINDOW_TITLE = "GildenHub debug output (Ctrl+A, Ctrl+C to copy)",
+  CLOSE = "Close",
+}

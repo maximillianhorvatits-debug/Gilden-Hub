@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: GildenHub
+## Notes: Gilden-Hub fuer Berufe, Rezepte und Auftraege (Debug-Testbuild)
+## Version: 0.0.1-debug
+## SavedVariables: GildenHubDB
+
+Locales/enUS.lua
+Locales/deDE.lua
+Core.lua
+Debug.lua
