@@ -1,0 +1,341 @@
+-- GildenHub – Model/Store.lua
+-- Datenspeicher über der SavedVariable GildenHubDB. Reine Logik, kein WoW-API-Zugriff:
+-- Core.lua übergibt die Tabelle, Zeitstempel kommen als Parameter herein.
+--
+--   GildenHubDB = GH.Store.Init(GildenHubDB)
+--   local store = GH.Store.New(GildenHubDB)
+
+local _, GH = ...
+GH = GH or {}
+
+local Store = {}
+Store.__index = Store
+GH.Store = Store
+
+Store.DB_VERSION = 1
+
+-- Teil-Scan-Schutz: Ein Rezept-Scan, der weniger als diesen Anteil der bereits
+-- gespeicherten Rezepte liefert, wird abgelehnt (SPEC F3). Kleine Abweichungen
+-- (z. B. 1 Rezept weniger) sind erlaubt, weil der Anteil darüber liegt.
+Store.PARTIAL_SCAN_RATIO = 0.8
+
+local function normalize(name)
+  return GH.NormalizeName(name)
+end
+
+local function defaults()
+  return {
+    dbVersion = Store.DB_VERSION,
+    config = { officerRankIndex = 2, language = "auto", minimap = { hide = false } },
+    chars = {},
+    orders = {},
+    recipeCatalog = {},
+  }
+end
+
+-- Fehlende Felder aus den Standardwerten ergänzen, ohne vorhandene zu überschreiben.
+local function fillDefaults(target, source)
+  for k, v in pairs(source) do
+    if target[k] == nil then
+      if type(v) == "table" then
+        target[k] = {}
+        fillDefaults(target[k], v)
+      else
+        target[k] = v
+      end
+    elseif type(v) == "table" and type(target[k]) == "table" then
+      fillDefaults(target[k], v)
+    end
+  end
+end
+
+-- Migrationen: Migrations[n] hebt eine DB von Version n-1 auf n.
+-- Version 1 ist die erste; künftige Schritte hier eintragen statt Daten zu verwerfen.
+Store.Migrations = {}
+
+-- Initialisiert/migriert die SavedVariable. Gibt die (ggf. neue) Tabelle zurück.
+function Store.Init(db)
+  if type(db) ~= "table" then
+    return defaults()
+  end
+  local version = tonumber(db.dbVersion) or 0
+  if version > Store.DB_VERSION then
+    -- Neuere DB von einer späteren Addon-Version: nicht anfassen, nur ergänzen.
+    fillDefaults(db, defaults())
+    db.dbVersion = version
+    return db
+  end
+  for v = version + 1, Store.DB_VERSION do
+    local step = Store.Migrations[v]
+    if step then
+      step(db)
+    end
+  end
+  fillDefaults(db, defaults())
+  db.dbVersion = Store.DB_VERSION
+  return db
+end
+
+function Store.New(db)
+  return setmetatable({ db = Store.Init(db) }, Store)
+end
+
+-- ---------------------------------------------------------------------------
+-- Charaktere
+-- ---------------------------------------------------------------------------
+
+function Store:GetChar(name)
+  local key = normalize(name)
+  return key and self.db.chars[key] or nil
+end
+
+-- Legt den Charakter an, falls er fehlt. Gibt Datensatz und Schlüssel zurück.
+function Store:EnsureChar(name)
+  local key = normalize(name)
+  if not key then
+    return nil
+  end
+  local c = self.db.chars[key]
+  if not c then
+    c = { professions = {}, dataRev = 0 }
+    self.db.chars[key] = c
+  end
+  c.professions = c.professions or {}
+  return c, key
+end
+
+local ROSTER_FIELDS = { "class", "level", "rankIndex", "note", "online", "lastSeen" }
+
+-- Übernimmt Rosterdaten (Liste von { name=..., class=..., level=..., ... }).
+-- Charaktere, die nicht mehr im Roster sind, werden als ausgetreten markiert,
+-- aber nicht gelöscht (ihre Daten können noch in Aufträgen stehen).
+function Store:UpdateRoster(entries, now)
+  local seen = {}
+  for _, e in ipairs(entries or {}) do
+    local c, key = self:EnsureChar(e.name)
+    if c then
+      seen[key] = true
+      for _, f in ipairs(ROSTER_FIELDS) do
+        if e[f] ~= nil then
+          c[f] = e[f]
+        end
+      end
+      if e.online then
+        c.lastSeen = now
+      end
+      c.inGuild = true
+    end
+  end
+  for key, c in pairs(self.db.chars) do
+    if not seen[key] then
+      c.inGuild = false
+      c.online = false
+    end
+  end
+end
+
+-- Alle Charakternamen sortiert (online zuerst, dann alphabetisch).
+function Store:CharNames(filter)
+  local list = {}
+  for key, c in pairs(self.db.chars) do
+    if not filter or filter(c, key) then
+      list[#list + 1] = key
+    end
+  end
+  local chars = self.db.chars
+  table.sort(list, function(a, b)
+    local oa, ob = chars[a].online and 1 or 0, chars[b].online and 1 or 0
+    if oa ~= ob then
+      return oa > ob
+    end
+    return GH.Names.Less(a, b)
+  end)
+  return list
+end
+
+-- ---------------------------------------------------------------------------
+-- Berufe und Rezepte
+-- ---------------------------------------------------------------------------
+
+-- Sortierte, duplikatfreie Liste positiver ganzzahliger IDs.
+local function cleanIds(ids)
+  local set, out = {}, {}
+  for _, id in ipairs(ids or {}) do
+    id = tonumber(id)
+    if id and id > 0 and id == math.floor(id) and not set[id] then
+      set[id] = true
+      out[#out + 1] = id
+    end
+  end
+  table.sort(out)
+  return out
+end
+Store.CleanIds = cleanIds
+
+local function sameList(a, b)
+  if #a ~= #b then
+    return false
+  end
+  for i = 1, #a do
+    if a[i] ~= b[i] then
+      return false
+    end
+  end
+  return true
+end
+
+-- Ergebnis eines eigenen Scans speichern.
+-- scan = { skill=, max=, recipes={ids} } ; recipes=nil heißt "Rezepte nicht gescannt"
+-- (z. B. Login ohne geöffnetes Berufsfenster) – dann bleiben die alten erhalten.
+-- opts.force = true umgeht den Teil-Scan-Schutz (z. B. nach Verlernen eines Berufs).
+-- Rückgabe: changed (bool), reason ("partial" wenn abgelehnt)
+function Store:SetOwnProfession(charName, profName, scan, opts)
+  opts = opts or {}
+  if type(profName) ~= "string" or profName == "" or type(scan) ~= "table" then
+    return false, "invalid"
+  end
+  local c = self:EnsureChar(charName)
+  if not c then
+    return false, "invalid"
+  end
+  local p = c.professions[profName]
+  local isNew = p == nil
+  if isNew then
+    p = { skill = 0, max = 0, recipes = {}, rev = 0 }
+  end
+
+  local newRecipes
+  if scan.recipes ~= nil then
+    newRecipes = cleanIds(scan.recipes)
+    local old = #p.recipes
+    if not opts.force and old > 0 and #newRecipes < old * Store.PARTIAL_SCAN_RATIO then
+      return false, "partial"
+    end
+  end
+
+  local changed = isNew
+  if scan.skill ~= nil and scan.skill ~= p.skill then
+    p.skill = scan.skill
+    changed = true
+  end
+  if scan.max ~= nil and scan.max ~= p.max then
+    p.max = scan.max
+    changed = true
+  end
+  if newRecipes and not sameList(newRecipes, p.recipes) then
+    p.recipes = newRecipes
+    changed = true
+  end
+  if changed then
+    c.professions[profName] = p
+    p.rev = (p.rev or 0) + 1
+    c.dataRev = (c.dataRev or 0) + 1
+  end
+  return changed
+end
+
+-- Eigenen Beruf entfernen (verlernt). Erhöht dataRev, damit andere es mitbekommen.
+function Store:RemoveOwnProfession(charName, profName)
+  local c = self:GetChar(charName)
+  if c and c.professions[profName] then
+    c.professions[profName] = nil
+    c.dataRev = (c.dataRev or 0) + 1
+    return true
+  end
+  return false
+end
+
+-- Berufsdaten eines anderen Spielers aus dem Sync übernehmen.
+-- Der Charakter selbst ist maßgeblich (SPEC F5): übernommen wird nur, wenn
+-- die empfangene rev höher ist. Rückgabe: true wenn übernommen.
+function Store:ApplyRemoteProfession(charName, profName, data)
+  if type(profName) ~= "string" or profName == "" or type(data) ~= "table" then
+    return false
+  end
+  local rev = tonumber(data.rev)
+  if not rev then
+    return false
+  end
+  local c = self:EnsureChar(charName)
+  if not c then
+    return false
+  end
+  local p = c.professions[profName]
+  if p and (p.rev or 0) >= rev then
+    return false
+  end
+  c.professions[profName] = {
+    skill = tonumber(data.skill) or 0,
+    max = tonumber(data.max) or 0,
+    recipes = data.recipes and cleanIds(data.recipes) or (p and p.recipes) or {},
+    rev = rev,
+  }
+  c.hasAddon = true
+  return true
+end
+
+-- Wer kann Rezept X? Liefert Namen, online zuerst.
+function Store:WhoKnows(recipeId)
+  return self:CharNames(function(c)
+    for _, p in pairs(c.professions or {}) do
+      for _, id in ipairs(p.recipes or {}) do
+        if id == recipeId then
+          return true
+        end
+      end
+    end
+    return false
+  end)
+end
+
+function Store:Knows(charName, recipeId)
+  local c = self:GetChar(charName)
+  if not c then
+    return false
+  end
+  for _, p in pairs(c.professions or {}) do
+    for _, id in ipairs(p.recipes or {}) do
+      if id == recipeId then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+-- Gilden-Rezeptkatalog: recipeId -> { Namen, online zuerst }
+function Store:BuildCatalog()
+  local catalog = {}
+  for _, key in ipairs(self:CharNames()) do
+    local c = self.db.chars[key]
+    local seen = {}
+    for _, p in pairs(c.professions or {}) do
+      for _, id in ipairs(p.recipes or {}) do
+        if not seen[id] then
+          seen[id] = true
+          local list = catalog[id]
+          if not list then
+            list = {}
+            catalog[id] = list
+          end
+          list[#list + 1] = key
+        end
+      end
+    end
+  end
+  return catalog
+end
+
+-- Fehlende Rezepte: Referenz-IDs minus alles, was jemand in der Gilde kann.
+function Store:MissingRecipes(referenceIds)
+  local catalog = self:BuildCatalog()
+  local out = {}
+  for _, id in ipairs(cleanIds(referenceIds)) do
+    if not catalog[id] then
+      out[#out + 1] = id
+    end
+  end
+  return out
+end
+
+return Store
