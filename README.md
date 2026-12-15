@@ -4,7 +4,8 @@ WoW-Addon für **World of Warcraft: Forever**: Gildencharaktere, Berufe, Rezepte
 Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 
 ## Stand
-M0: Grundgerüst. `/gh` öffnet ein leeres Fenster, `/gh debug` gibt Rohdaten aus.
+- M0: Grundgerüst mit Fenster, `/gh debug`, Minimap-Button.
+- M1: Gildenliste. Der Mitglieder-Tab zeigt alle Mitglieder (auch offline, aus dem Cache in `GildenHubDB`), sortierbar per Klick auf die Spaltenköpfe und filterbar nach Name, online, Addon, Klasse und Rang.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -14,6 +15,7 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 |---|---|
 | `/gh` | Fenster öffnen/schließen |
 | `/gh debug` | Client-Version, Locale, DB, Libs und verfügbare APIs ausgeben |
+| `/gh debug roster` | Rohdaten der Gildenliste (Namen mit Byte-Analyse, Ränge, zuletzt online) |
 | `/gh minimap` | Minimap-Button ein/aus |
 | `/gh reset` | Fensterposition zurücksetzen |
 | `/gh help` | Befehlsliste |

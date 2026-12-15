@@ -1,4 +1,5 @@
--- Hauptfenster. In M0 nur ein leerer Rahmen mit Titel, Platzhalter und Statuszeile.
+-- Hauptfenster mit Tabs: Mitglieder · Berufe · Rezepte · Aufträge.
+-- Ab M1 ist der Mitglieder-Tab gefüllt, die anderen zeigen einen Platzhalter.
 local _, GH = ...
 local L = GH.L
 
@@ -17,6 +18,17 @@ local BACKDROP = {
   edgeSize = 16,
   insets = { left = 4, right = 4, top = 4, bottom = 4 },
 }
+UI.BACKDROP = BACKDROP
+
+local TABS = {
+  { key = "members", label = "TAB_MEMBERS" },
+  { key = "professions", label = "TAB_PROFESSIONS" },
+  { key = "recipes", label = "TAB_RECIPES" },
+  { key = "orders", label = "TAB_ORDERS" },
+}
+
+-- Module tragen hier ihren Inhalt ein: UI.panels[key] = { Create = fn(parent), Refresh = fn() }
+UI.panels = UI.panels or {}
 
 local function savePosition(frame)
   if not GH.db then
@@ -37,6 +49,43 @@ local function applyPosition(frame)
   end
 end
 
+local function createPlaceholder(parent)
+  local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  text:SetPoint("CENTER")
+  text:SetWidth(DEFAULT_WIDTH - 80)
+  text:SetText(L.WINDOW_PLACEHOLDER)
+end
+
+function UI.SelectTab(key)
+  local f = UI.GetFrame()
+  UI.activeTab = key
+  if GH.db then
+    GH.db.config.window.tab = key
+  end
+  for _, tab in ipairs(TABS) do
+    local selected = tab.key == key
+    local content = f.contents[tab.key]
+    local button = f.tabButtons[tab.key]
+    if selected then
+      if not content.created then
+        local panel = UI.panels[tab.key]
+        if panel and panel.Create then
+          panel.Create(content)
+        else
+          createPlaceholder(content)
+        end
+        content.created = true
+      end
+      content:Show()
+      button:LockHighlight()
+    else
+      content:Hide()
+      button:UnlockHighlight()
+    end
+  end
+  UI.Refresh()
+end
+
 local function create()
   local f = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
   f:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
@@ -54,6 +103,12 @@ local function create()
     self:StopMovingOrSizing()
     savePosition(self)
   end)
+  f:SetScript("OnShow", function()
+    if GH.Roster then
+      GH.Roster.Request()
+    end
+    UI.Refresh()
+  end)
 
   local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   title:SetPoint("TOPLEFT", 16, -14)
@@ -63,11 +118,28 @@ local function create()
   local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", -4, -4)
 
-  local placeholder = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  placeholder:SetPoint("CENTER")
-  placeholder:SetWidth(DEFAULT_WIDTH - 80)
-  placeholder:SetText(L.WINDOW_PLACEHOLDER)
-  f.placeholder = placeholder
+  -- Tab-Leiste
+  f.tabButtons, f.contents = {}, {}
+  local prev
+  for _, tab in ipairs(TABS) do
+    local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    b:SetSize(120, 22)
+    b:SetText(L[tab.label])
+    if prev then
+      b:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+    else
+      b:SetPoint("TOPLEFT", 14, -40)
+    end
+    b:SetScript("OnClick", function() UI.SelectTab(tab.key) end)
+    f.tabButtons[tab.key] = b
+    prev = b
+
+    local content = CreateFrame("Frame", nil, f)
+    content:SetPoint("TOPLEFT", 12, -68)
+    content:SetPoint("BOTTOMRIGHT", -12, 30)
+    content:Hide()
+    f.contents[tab.key] = content
+  end
 
   local status = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   status:SetPoint("BOTTOMLEFT", 16, 12)
@@ -86,8 +158,34 @@ end
 function UI.GetFrame()
   if not UI.frame then
     UI.frame = create()
+    local saved = GH.db and GH.db.config.window.tab
+    local valid = false
+    for _, tab in ipairs(TABS) do
+      if tab.key == saved then
+        valid = true
+      end
+    end
+    UI.SelectTab(valid and saved or "members")
   end
   return UI.frame
+end
+
+function UI.SetStatus(text)
+  if UI.frame then
+    UI.frame.status:SetText(text)
+  end
+end
+
+-- Aktualisiert den sichtbaren Tab. Wird z. B. nach einem Roster-Scan aufgerufen.
+function UI.Refresh()
+  local f = UI.frame
+  if not f or not f:IsShown() then
+    return
+  end
+  local panel = UI.panels[UI.activeTab]
+  if panel and panel.Refresh and f.contents[UI.activeTab].created then
+    panel.Refresh()
+  end
 end
 
 function UI.Toggle()
@@ -101,7 +199,8 @@ end
 
 function UI.ResetPosition()
   if GH.db then
-    GH.db.config.window = {}
+    local tab = GH.db.config.window.tab
+    GH.db.config.window = { tab = tab }
   end
   if UI.frame then
     applyPosition(UI.frame)

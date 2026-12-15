@@ -2,22 +2,46 @@
 -- ruft /gh, /gh debug usw. auf. Findet Tippfehler und Ladefehler,
 -- ersetzt aber nicht den Test im Spiel.
 
-local function noopObject()
-  local obj = {}
-  return setmetatable(obj, {
-    __index = function(_, key)
-      if key == "IsShown" then
-        return function(self) return rawget(self, "_shown") == true end
-      elseif key == "Show" then
-        return function(self) rawset(self, "_shown", true) end
-      elseif key == "Hide" then
-        return function(self) rawset(self, "_shown", false) end
-      elseif key == "CreateFontString" then
-        return function() return noopObject() end
-      elseif key == "GetPoint" then
-        return function() return "CENTER", nil, "CENTER", 10, 20 end
-      elseif key == "SetScript" then
-        return function(self, name, fn) rawset(self, "script_" .. name, fn) end
+local noopObject
+
+-- Methoden, die im Schein-Frame etwas zurückgeben müssen
+local special = {
+  IsShown = function(self) return rawget(self, "_shown") == true end,
+  Show = function(self)
+    rawset(self, "_shown", true)
+    local fn = rawget(self, "script_OnShow")
+    if fn then fn(self) end
+  end,
+  Hide = function(self) rawset(self, "_shown", false) end,
+  SetText = function(self, text) rawset(self, "_text", text) end,
+  GetText = function(self) return rawget(self, "_text") end,
+  GetChecked = function(self) return rawget(self, "_checked") end,
+  SetChecked = function(self, v) rawset(self, "_checked", v) end,
+  GetPoint = function() return "CENTER", nil, "CENTER", 10, 20 end,
+  SetScript = function(self, name, fn) rawset(self, "script_" .. name, fn) end,
+  GetScript = function(self, name) return rawget(self, "script_" .. name) end,
+}
+
+noopObject = function()
+  return setmetatable({}, {
+    __index = function(self, key)
+      if special[key] then
+        return special[key]
+      end
+      -- Echte Frames haben nur großgeschriebene Methoden; eigene Felder sind sonst nil
+      if not key:match("^%u") then
+        return nil
+      end
+      -- Get.../Create... liefern ein weiteres Schein-Objekt (z. B. GetFontString, CreateTexture)
+      if key:match("^Get") or key:match("^Create") then
+        return function()
+          local child = rawget(self, "_child_" .. key)
+          if not child then
+            child = noopObject()
+            rawset(self, "_child_" .. key, child)
+          end
+          return child
+        end
       end
       return function() end
     end,
@@ -56,6 +80,25 @@ describe("Addon lädt in Schein-Umgebung", function()
       C_AddOns = { GetAddOnMetadata = function(_, field) return ({ Version = "0.0.1" })[field] end },
       InCombatLockdown = function() return false end,
       IsInGuild = function() return true end,
+      GetServerTime = function() return 1800000000 end,
+      C_Timer = { After = function(_, fn) fn() end },
+      C_GuildInfo = { GuildRoster = function() _G._rosterRequests = (_G._rosterRequests or 0) + 1 end },
+      GetGuildInfo = function() return "Die Testgilde" end,
+      GetNumGuildMembers = function() return 3, 1 end,
+      GetGuildRosterInfo = function(i)
+        local r = ({
+          { "Anna Beispiel", "Gildenmeister", 0, 60, "Magierin", "Sturmwind", "Alchemie 300", "", true, 0, "MAGE" },
+          { "Bernd von Testhausen", "Offizier", 1, 42, "Krieger", "", "", "", false, 0, "WARRIOR" },
+          { "Carla Muster", "Mitglied", 4, 12, "Priesterin", "", "", "", false, 0, "PRIEST" },
+        })[i]
+        return unpack(r)
+      end,
+      GetGuildRosterLastOnline = function(i)
+        if i == 2 then return 0, 0, 3, 5 end
+        return nil
+      end,
+      C_ClassColor = { GetClassColor = function() return { r = 1, g = 0.5, b = 0 } end },
+      GameTooltip = noopObject(),
     }
     for k, v in pairs(G) do
       saved[k] = _G[k] == nil and false or _G[k]
@@ -67,7 +110,7 @@ describe("Addon lädt in Schein-Umgebung", function()
     for k, v in pairs(saved) do
       _G[k] = v or nil
     end
-    _G.LibStub, _G.GildenHub, _G.GildenHubDB = nil, nil, nil
+    _G.LibStub, _G.GildenHub, _G.GildenHubDB, _G._rosterRequests = nil, nil, nil, nil
   end)
 
   it("lädt alle Dateien, initialisiert die DB und reagiert auf Befehle", function()
@@ -120,5 +163,38 @@ describe("Addon lädt in Schein-Umgebung", function()
     slash("reset")
     slash("quatsch")
     assert.matches("Unbekannter Befehl \"quatsch\"", printed[#printed])
+
+    -- M1: Roster-Scan nach GUILD_ROSTER_UPDATE
+    assert.is_true((_G._rosterRequests or 0) >= 1)
+    onEvent(eventFrame, "GUILD_ROSTER_UPDATE")
+    local chars = ns.db.chars
+    assert.is_truthy(chars["Bernd von Testhausen"])
+    assert.are.equal("WARRIOR", chars["Bernd von Testhausen"].class)
+    assert.are.equal(1800000000 - (3 * 86400 + 5 * 3600), chars["Bernd von Testhausen"].lastSeen)
+    assert.is_true(chars["Anna Beispiel"].online)
+    assert.are.equal("Die Testgilde", ns.db.guild.name)
+    assert.are.equal("Offizier", ns.db.guild.ranks[1])
+
+    -- Mitglieder-Tab zeigt die Zeilen
+    local rows = ns.UI.panels.members
+    assert.are.equal("members", ns.UI.activeTab)
+    assert.are.equal("3 Mitglieder, 1 online · 0 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
+    rows.state.sortKey = "lastSeen"
+    rows.Refresh()
+    local firstRow = ns.UI.frame.contents.members -- Inhalte sind gebaut
+    assert.is_true(firstRow.created)
+
+    -- /gh debug roster
+    before = #printed
+    slash("debug roster")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches('"Bernd von Testhausen"', report)
+    assert.matches("Gespeichert: 3 Mitglieder, 1 online", report)
+
+    -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet
+    _G.GetNumGuildMembers = function() return 2, 1 end
+    onEvent(eventFrame, "GUILD_ROSTER_UPDATE")
+    assert.is_false(chars["Carla Muster"].inGuild)
+    assert.are.equal("2 Mitglieder, 1 online · 0 von 2 nutzen GildenHub", ns.UI.frame.status:GetText())
   end)
 end)

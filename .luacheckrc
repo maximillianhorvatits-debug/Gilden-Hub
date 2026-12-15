@@ -12,6 +12,9 @@ globals = {
 read_globals = {
   "LibStub", "CreateFrame", "UIParent", "GetLocale", "GetBuildInfo", "print",
   "C_AddOns", "InCombatLockdown", "IsInGuild",
+  "C_GuildInfo", "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "GetGuildInfo",
+  "C_Timer", "GetServerTime", "time", "UnitName", "UnitFullName", "GetRealmName",
+  "C_ClassColor", "LOCALIZED_CLASS_NAMES_MALE", "GameTooltip",
 }
 
 files["tests/**"] = { std = "+busted" }

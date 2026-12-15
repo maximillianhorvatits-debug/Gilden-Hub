@@ -47,47 +47,78 @@ GH.version = GH.GetMetadata("Version") or "?"
 
 local eventFrame = CreateFrame("Frame", "GildenHubEventFrame")
 GH.eventFrame = eventFrame
-local handlers = {}
+local handlers = {} -- event -> Liste von Funktionen
 
+-- Mehrere Module dürfen dasselbe Event abonnieren.
 function GH.RegisterEvent(event, fn)
-  handlers[event] = fn
-  eventFrame:RegisterEvent(event)
+  local list = handlers[event]
+  if not list then
+    list = {}
+    handlers[event] = list
+    eventFrame:RegisterEvent(event)
+  end
+  list[#list + 1] = fn
 end
 
-function GH.UnregisterEvent(event)
-  handlers[event] = nil
-  eventFrame:UnregisterEvent(event)
+-- Ohne fn werden alle Abonnenten des Events entfernt.
+function GH.UnregisterEvent(event, fn)
+  local list = handlers[event]
+  if not list then
+    return
+  end
+  if fn then
+    for i = #list, 1, -1 do
+      if list[i] == fn then
+        table.remove(list, i)
+      end
+    end
+  end
+  if not fn or #list == 0 then
+    handlers[event] = nil
+    eventFrame:UnregisterEvent(event)
+  end
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
-  local fn = handlers[event]
-  if fn then
-    fn(event, ...)
+  local list = handlers[event]
+  if not list then
+    return
+  end
+  -- Kopie, damit sich Handler während des Aufrufs abmelden dürfen
+  local copy = { unpack(list) }
+  for i = 1, #copy do
+    copy[i](event, ...)
   end
 end)
 
-GH.RegisterEvent("ADDON_LOADED", function(_, loadedName)
+local function onAddonLoaded(_, loadedName)
   if loadedName ~= ADDON_NAME then
     return
   end
-  GH.UnregisterEvent("ADDON_LOADED")
+  GH.UnregisterEvent("ADDON_LOADED", onAddonLoaded)
 
   local db, note = Store.Init(_G.GildenHubDB)
   _G.GildenHubDB = db
   GH.db = db
   GH.dbNote = note
+  GH.store = Store.New(db)
 
   GH.lang = Locale.Resolve(db.config.language, GetLocale())
 
   if GH.Minimap and GH.Minimap.Init then
     GH.Minimap.Init()
   end
-end)
+end
+GH.RegisterEvent("ADDON_LOADED", onAddonLoaded)
 
-GH.RegisterEvent("PLAYER_LOGIN", function()
-  GH.UnregisterEvent("PLAYER_LOGIN")
+local function onLogin()
+  GH.UnregisterEvent("PLAYER_LOGIN", onLogin)
   GH.Print(L.LOADED, GH.version)
-end)
+  if GH.Roster and GH.Roster.OnLogin then
+    GH.Roster.OnLogin()
+  end
+end
+GH.RegisterEvent("PLAYER_LOGIN", onLogin)
 
 ----------------------------------------------------------------------
 -- Debug-Bericht
@@ -179,6 +210,7 @@ local function printHelp()
   GH.Print(L.HELP_HEADER)
   GH.Print(L.HELP_TOGGLE)
   GH.Print(L.HELP_DEBUG)
+  GH.Print(L.HELP_DEBUG_ROSTER)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -186,17 +218,24 @@ end
 
 local commands = {
   [""] = function() GH.UI.Toggle() end,
-  debug = function() GH.DebugReport() end,
+  debug = function(arg)
+    if arg == "roster" then
+      GH.Roster.DebugReport()
+    else
+      GH.DebugReport()
+    end
+  end,
   help = printHelp,
   minimap = function() GH.Minimap.Toggle() end,
   reset = function() GH.UI.ResetPosition() end,
 }
 
 function GH.HandleSlash(msg)
-  local cmd = string.lower(string.match(msg or "", "^%s*(%S*)") or "")
+  local cmd, arg = string.match(msg or "", "^%s*(%S*)%s*(.-)%s*$")
+  cmd, arg = string.lower(cmd or ""), string.lower(arg or "")
   local fn = commands[cmd]
   if fn then
-    fn()
+    fn(arg)
   else
     GH.Print(L.UNKNOWN_COMMAND, cmd)
   end
