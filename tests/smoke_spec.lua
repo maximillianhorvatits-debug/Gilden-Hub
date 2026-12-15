@@ -82,6 +82,8 @@ describe("Addon lädt in Schein-Umgebung", function()
       InCombatLockdown = function() return false end,
       IsInGuild = function() return true end,
       GetServerTime = function() return 1800000000 end,
+      time = os.time,
+      date = os.date,
       C_Timer = { After = function(_, fn) fn() end },
       C_GuildInfo = { GuildRoster = function() _G._rosterRequests = (_G._rosterRequests or 0) + 1 end },
       GetGuildInfo = function() return "Die Testgilde" end,
@@ -599,6 +601,70 @@ describe("Addon lädt in Schein-Umgebung", function()
     report = table.concat(printed, "\n", before + 1)
     assert.matches("== Aufträge ==", report, 1, true)
     assert.matches("Pét Nat#1", report, 1, true)
+    ns.UI.SelectTab("members")
+
+    -- Terminplaner: Termin anlegen, anmelden, Reiter, Nachricht eines anderen, Debug
+    local ev = assert(ns.EventService.Create({ title = "Geschmolzener Kern", at = 1800000000 + 86400, kind = "raid",
+      size = 40 }))
+    assert.are.equal("Pét Nat#1", ev.id)
+    ns.UI.SelectTab("events")
+    local ep = ns.UI.panels.events
+    assert.are.equal(ev.id, ep.state.selected)
+    assert.are.equal(1, #ns.EventService.Unanswered())
+    assert.is_truthy(ns.EventService.SignUp(ev.id, "yes", "heal"))
+    assert.matches("Zugesagt 1 %(Tank 0 · Heiler 1", ns.UI.frame.status:GetText())
+    assert.are.equal(0, #ns.EventService.Unanswered())
+    -- Bernd sagt per Nachricht als Tank zu
+    local su = ns.Protocol.Encode("SIGNUP", { o = "Bernd von Testhausen", e = ev.id, c = "Bernd von Testhausen",
+      s = "yes", r = "tank", v = 1, t = 1800000050 })
+    for _, frame in ipairs(ns.Protocol.Split(su, 31)) do
+      onEvent(eventFrame, "CHAT_MSG_ADDON", "GILDENHUB", frame, "GUILD", "Bernd von Testhausen")
+    end
+    assert.matches("Zugesagt 2 %(Tank 1 · Heiler 1", ns.UI.frame.status:GetText())
+    -- Dialog: neuer Termin mit ungültiger Uhrzeit, dann gültig
+    local dlgE = ep.OpenDialog("new")
+    dlgE.titleBox:SetText("Dungeon")
+    dlgE.timeBox:SetText("25:00")
+    assert.is_nil(ep.SubmitDialog())
+    dlgE.timeBox:SetText("19:30")
+    assert.is_truthy(ep.SubmitDialog())
+    before = #printed
+    slash("debug events")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("== Termine ==", report, 1, true)
+    assert.matches("Geschmolzener Kern", report, 1, true)
+    assert.matches("ja 2 %(T1 H1 D0%)", report)
+
+    -- Gildenbank: Scan beim Öffnen (Schein-APIs), Reiter, Tooltip-Zeile, Debug
+    _G.GetNumGuildBankTabs = function() return 2 end
+    _G.GetGuildBankTabInfo = function(t) return "Fach" .. t, 133, true end
+    _G.GetCurrentGuildBankTab = function() return 1 end
+    _G.GetGuildBankItemLink = function(t, slot)
+      if t == 1 and (slot == 1 or slot == 3) then return "|Hitem:900::|h[Leichtes Leder]|h" end
+    end
+    _G.GetGuildBankItemInfo = function(_, slot) return 111, slot == 1 and 20 or 5 end
+    _G.GetGuildBankMoney = function() return 1234567 end
+    assert.are.equal(1, ns.BankService.Scan())
+    assert.are.equal(25, ns.BankService.Count(900))
+    assert.are.equal(0, ns.BankService.Scan()) -- gleicher Inhalt: nichts Neues
+    ns.UI.SelectTab("bank")
+    assert.are.equal("1 Gegenstände", ns.UI.frame.status:GetText())
+    assert.are.equal("Gildenbank: 25", string.format(ns.L.TOOLTIP_BANK, ns.BankService.Count(900)))
+    before = #printed
+    slash("debug bank")
+    assert.matches("Fach 1 Fach1: 1 Gegenstände", table.concat(printed, "\n", before + 1), 1, true)
+    _G.GetNumGuildBankTabs, _G.GetGuildBankTabInfo, _G.GetCurrentGuildBankTab = nil, nil, nil
+    _G.GetGuildBankItemLink, _G.GetGuildBankItemInfo, _G.GetGuildBankMoney = nil, nil, nil
+
+    -- Twinks: Anna gehört (hier künstlich) zum selben Account
+    ns.db.account.chars["Anna Beispiel"] = true
+    assert.is_true(ns.store:RefreshOwnAlts())
+    assert.are.equal("Pét Nat", ns.store:MainOf("Anna Beispiel"))
+    assert.are.same({ "Anna Beispiel", "Pét Nat" }, ns.store:CharSnapshot("Pét Nat").a)
+    slash("main")
+    before = #printed
+    slash("debug alts")
+    assert.matches("Haupt: Pét Nat", table.concat(printed, "\n", before + 1), 1, true)
     ns.UI.SelectTab("members")
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet

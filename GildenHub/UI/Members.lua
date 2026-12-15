@@ -106,6 +106,19 @@ local function showTooltip(row, d)
     GameTooltip:AddLine(d.note, 1, 1, 1, true)
   end
   local c = GH.db.chars[d.name]
+  -- Twinks derselben Person
+  local linked = GH.store:LinkedChars(d.name)
+  if #linked > 1 then
+    local main = GH.store:MainOf(d.name)
+    local others = {}
+    for _, n in ipairs(linked) do
+      if n ~= d.name then others[#others + 1] = n end
+    end
+    if main ~= d.name then
+      GameTooltip:AddLine(string.format(L.ALT_OF, main), 0.6, 0.8, 1)
+    end
+    GameTooltip:AddLine(L.ALTS .. ": " .. table.concat(others, ", "), 0.6, 0.8, 1, true)
+  end
   local profs = {}
   for name, p in pairs(c and c.professions or {}) do
     profs[#profs + 1] = { name = name, p = p }
@@ -187,7 +200,8 @@ end
 
 local function fill(row, data)
   local c = row.cells
-  c.name:SetText(data.name)
+  local main = GH.store:MainOf(data.name)
+  c.name:SetText(main and main ~= data.name and (data.name .. " |cff888888(" .. main .. ")|r") or data.name)
   c.name:SetTextColor(classColor(data.class))
   c.class:SetText(className(data.class))
   c.level:SetText(data.level and tostring(data.level) or "")

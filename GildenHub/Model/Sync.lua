@@ -9,10 +9,13 @@
 --           r = dataRev, f = { Berufe ... } }   -- Schnappschuss (Store:CharSnapshot)
 --   REQ   { o = Absender, c = Charakter }      -- bitte Daten von c schicken
 --   ORDER { o = Absender, d = Auftrag, x = 1 bei Weiterleitung }  -- Auftrag angelegt/geändert
---   OSUM  { o = Absender, t = Ziel, d = { [Auftrags-ID] = rev } }  -- Auftragsstände (M7)
---   OREQ  { o = Absender, i = { Auftrags-IDs } }                    -- bitte diese Aufträge schicken
---   HELLO trägt zusätzlich oh = Prüfsumme der Auftragsstände (Fenster: nicht abgeschlossen
---   oder in den letzten ORDER_WINDOW Sekunden geändert).
+--   EVENT / SIGNUP / GBANK                    -- weitere Datensätze (Termine, Anmeldungen, Gildenbank),
+--                                                über AddRecordKind angemeldet
+--   OSUM  { o = Absender, t = Ziel, d = { [Schlüssel] = rev } }    -- Datensatz-Stände (M7)
+--   OREQ  { o = Absender, i = { Schlüssel } }                      -- bitte diese Datensätze schicken
+--   Schlüssel = Kürzel .. "|" .. ID, z. B. "O|Anna#3" (Auftrag), "E|Anna#1" (Termin).
+--   HELLO trägt zusätzlich oh = Prüfsumme aller Datensatz-Stände (Aufträge: nicht abgeschlossen
+--   oder in den letzten ORDER_WINDOW Sekunden geändert; andere Arten bestimmen ihr Fenster selbst).
 --
 -- Regeln:
 --   * Jeder Charakter ist für seine Daten maßgeblich; höhere dataRev gewinnt.
@@ -70,6 +73,10 @@ function Sync.New(opts)
   self.onChange = opts.onChange or function() end
   self.onOrder = opts.onOrder or function() return false end
   self.ordersFn = opts.orders -- function() -> Auftragstabelle (optional)
+  self.kinds, self.kindByMsg = {}, {}
+  if self.ordersFn then
+    self:AddRecordKind("O", self:OrderKind())
+  end
   self.lastSent = {} -- [Name] = { rev, time }
   self.stats = { sent = {}, received = {}, applied = 0, ignored = 0, errors = 0 }
   return self
@@ -142,22 +149,105 @@ function Sync:Orders()
   return self.ordersFn and self.ordersFn() or nil
 end
 
-function Sync:OrderHash()
-  local orders = self:Orders()
-  return orders and Sync.DigestHash(Sync.OrderDigest(orders, self.now())) or nil
+-- Datensatz-Art anmelden. kind = {
+--   msg = Nachrichtentyp, digest(now) -> { [id] = rev }, rev(id) -> rev|nil,
+--   payload(id) -> Nachrichteninhalt (ohne o/x), Bearbeiter
+--   apply(body, from, relay) -> ok, id, rev   (prüft selbst Form und Urheber) }
+function Sync:AddRecordKind(prefix, kind)
+  kind.prefix = prefix
+  self.kinds[prefix] = kind
+  self.kindByMsg[kind.msg] = kind
 end
 
--- Auftrag nach Pause senden (Weiterleitung); entfällt, wenn ihn vorher jemand anderes schickt
-function Sync:ScheduleOrder(id, range)
-  self.schedule("order:" .. id, between(self, range), function()
-    local orders = self:Orders()
-    local o = orders and orders[id]
-    if o then
+-- Aufträge als Datensatz-Art
+function Sync:OrderKind()
+  local sync = self
+  return {
+    msg = "ORDER",
+    digest = function(now) return Sync.OrderDigest(sync:Orders(), now) end,
+    rev = function(id)
+      local o = (sync:Orders() or {})[id]
+      return o and o.rev
+    end,
+    payload = function(id)
+      local o = (sync:Orders() or {})[id]
+      if o then return { d = o }, o.updatedBy end
+    end,
+    apply = function(body, from, relay)
+      local order = body.d
+      if type(order) ~= "table" or type(order.updatedBy) ~= "string" or type(order.id) ~= "string" then
+        return nil
+      end
+      if not relay and nameKey(order.updatedBy) ~= from then
+        return nil
+      end
+      return sync.onOrder(order, from) and true or false, order.id, tonumber(order.rev) or 0
+    end,
+  }
+end
+
+-- Alle Stände: { ["O|id"] = rev, ["E|id"] = rev, ... }
+function Sync:Digest()
+  local out, t = {}, self.now()
+  for prefix, kind in pairs(self.kinds) do
+    for id, rev in pairs(kind.digest(t) or {}) do
+      out[prefix .. "|" .. id] = rev
+    end
+  end
+  return out
+end
+
+function Sync:OrderHash()
+  if next(self.kinds) == nil then
+    return nil
+  end
+  return Sync.DigestHash(self:Digest())
+end
+
+local function splitKey(key)
+  if type(key) ~= "string" then return nil end
+  return key:match("^(%a)|(.+)$")
+end
+Sync.SplitKey = splitKey
+
+-- Datensatz nach Pause senden (auch Weiterleitung); entfällt, wenn ihn vorher jemand anderes schickt
+function Sync:ScheduleRecord(key, range)
+  local prefix, id = splitKey(key)
+  local kind = prefix and self.kinds[prefix]
+  if not kind then
+    return false
+  end
+  self.schedule("rec:" .. key, between(self, range), function()
+    local body, author = kind.payload(id)
+    if body then
       local me = self:Me()
-      local relay = not (o.updatedBy and nameKey(o.updatedBy) == me)
-      self:Send("ORDER", { o = me, d = o, x = relay and 1 or nil })
+      body.o = me
+      body.x = not (author and nameKey(author) == me) and 1 or nil
+      self:Send(kind.msg, body)
     end
   end)
+  return true
+end
+
+-- Abwärtskompatibel (Tests, Net): Auftrag nach Pause senden
+function Sync:ScheduleOrder(id, range)
+  return self:ScheduleRecord("O|" .. id, range)
+end
+
+-- Eigenen Datensatz sofort senden (nach eigener Änderung)
+function Sync:SendRecord(prefix, id)
+  local kind = self.kinds[prefix]
+  local me = self:Me()
+  if not (kind and me) then
+    return false
+  end
+  local body = kind.payload(id)
+  if not body then
+    return false
+  end
+  body.o = me
+  self:Send(kind.msg, body)
+  return true
 end
 
 function Sync:Hello()
@@ -229,8 +319,8 @@ function Sync:Receive(msgType, body)
     return self:OnProf(from, body)
   elseif msgType == "REQ" then
     return self:OnReq(from, body)
-  elseif msgType == "ORDER" then
-    return self:OnOrder(from, body)
+  elseif self.kindByMsg[msgType] then
+    return self:OnRecord(self.kindByMsg[msgType], from, body)
   elseif msgType == "OSUM" then
     return self:OnOsum(from, body)
   elseif msgType == "OREQ" then
@@ -293,8 +383,7 @@ function Sync:OnHello(from, body)
   local mineHash = self:OrderHash()
   if mineHash and type(body.oh) == "string" and body.oh ~= mineHash then
     self.schedule("osum:" .. from, between(self, Sync.DELAY_OSUM), function()
-      local orders = self:Orders()
-      self:Send("OSUM", { o = me, t = from, d = Sync.OrderDigest(orders, self.now()) })
+      self:Send("OSUM", { o = me, t = from, d = self:Digest() })
     end)
   end
   self.onChange(from)
@@ -358,25 +447,21 @@ function Sync:SendOrder(order)
   return false
 end
 
--- Auftrag empfangen. Direkt darf ihn nur senden, wer die letzte Änderung gemacht hat;
--- Weiterleitungen (x = 1) prüft Orders.ValidateRemote (Bearbeiter muss beteiligt sein).
-function Sync:OnOrder(from, body)
-  local order = body.d
-  if type(order) ~= "table" or type(order.updatedBy) ~= "string" or type(order.id) ~= "string" then
-    self.stats.errors = self.stats.errors + 1
-    return false
-  end
-  if body.x == nil and nameKey(order.updatedBy) ~= from then
+-- Datensatz empfangen. Direkt darf ihn nur senden, wer ihn zuletzt geändert hat (prüft kind.apply);
+-- Weiterleitungen (x = 1) prüft die Art selbst (z. B. Orders.ValidateRemote).
+function Sync:OnRecord(kind, from, body)
+  local ok, id, rev = kind.apply(body, from, body.x ~= nil)
+  if ok == nil then
     self.stats.errors = self.stats.errors + 1
     return false
   end
   -- Hat jemand diesen Stand (oder einen neueren) verteilt, muss ich es nicht mehr
-  local orders = self:Orders()
-  local mine = orders and orders[order.id]
-  if not mine or (tonumber(order.rev) or 0) >= (mine.rev or 0) then
-    self.cancel("order:" .. order.id)
+  if id then
+    local mine = kind.rev(id)
+    if not mine or (rev or 0) >= mine then
+      self.cancel("rec:" .. kind.prefix .. "|" .. id)
+    end
   end
-  local ok = self.onOrder(order, from)
   if ok then
     self.stats.applied = self.stats.applied + 1
   else
@@ -385,7 +470,11 @@ function Sync:OnOrder(from, body)
   return ok
 end
 
--- Auftragsstände eines anderen. Gilt mir: vergleichen, Neueres senden, Fehlendes anfordern.
+function Sync:OnOrder(from, body)
+  return self:OnRecord(self.kinds.O, from, body)
+end
+
+-- Stände eines anderen. Gilt mir: vergleichen, Neueres senden, Fehlendes anfordern.
 function Sync:OnOsum(_, body)
   local target = type(body.t) == "string" and nameKey(body.t) or nil
   local theirs = type(body.d) == "table" and body.d or nil
@@ -395,22 +484,23 @@ function Sync:OnOsum(_, body)
   end
   self.cancel("osum:" .. target) -- ein anderer hat schon geantwortet
   local me = self:Me()
-  local orders = self:Orders()
-  if target ~= me or not orders then
+  if target ~= me or next(self.kinds) == nil then
     return false
   end
+  local mine = self:Digest()
   local want, pushed = {}, 0
-  for id, rev in pairs(theirs) do
-    local o = type(id) == "string" and orders[id]
-    if type(id) == "string" and type(rev) == "number" and (not o or (o.rev or 0) < rev) and #want < Sync.MAX_OREQ then
-      want[#want + 1] = id
+  for key, rev in pairs(theirs) do
+    local prefix = splitKey(key)
+    if prefix and self.kinds[prefix] and type(rev) == "number" and (mine[key] or -1) < rev
+        and #want < Sync.MAX_OREQ then
+      want[#want + 1] = key
     end
   end
-  for id, rev in pairs(Sync.OrderDigest(orders, self.now())) do
-    local t = tonumber(theirs[id])
+  for key, rev in pairs(mine) do
+    local t = tonumber(theirs[key])
     if not t or t < rev then
       pushed = pushed + 1
-      self:ScheduleOrder(id, Sync.DELAY_ORDER_OWN)
+      self:ScheduleRecord(key, Sync.DELAY_ORDER_OWN)
     end
   end
   if #want > 0 then
@@ -420,18 +510,19 @@ function Sync:OnOsum(_, body)
   return true, #want, pushed
 end
 
--- Jemand möchte Aufträge: was ich habe, nach Pause weiterleiten
+-- Jemand möchte Datensätze: was ich habe, nach Pause weiterleiten
 function Sync:OnOreq(_, body)
-  local orders = self:Orders()
-  if type(body.i) ~= "table" or not orders then
+  if type(body.i) ~= "table" then
     return false
   end
   local n = 0
-  for i, id in ipairs(body.i) do
+  for i, key in ipairs(body.i) do
     if i > Sync.MAX_OREQ then break end
-    if type(id) == "string" and orders[id] then
+    local prefix, id = splitKey(key)
+    local kind = prefix and self.kinds[prefix]
+    if kind and kind.rev(id) then
       n = n + 1
-      self:ScheduleOrder(id, Sync.DELAY_ORDER_RELAY)
+      self:ScheduleRecord(key, Sync.DELAY_ORDER_RELAY)
     end
   end
   return n > 0, n

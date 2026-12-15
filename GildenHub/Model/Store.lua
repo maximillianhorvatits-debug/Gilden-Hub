@@ -37,6 +37,10 @@ local function defaults()
     chars = {},
     orders = {},
     recipeCatalog = {},
+    account = { chars = {} }, -- eigene Charaktere dieses Accounts (SavedVariables sind accountweit)
+    events = {},
+    signups = {},
+    guildBank = { tabs = {} },
   }
 end
 
@@ -368,6 +372,7 @@ end
 Store.SYNC_MAX_PROFESSIONS = 20
 Store.SYNC_MAX_RECIPES = 3000
 Store.SYNC_MAX_WISHES = 300
+Store.SYNC_MAX_ALTS = 20
 
 -- Schnappschuss der Berufsdaten eines Charakters oder nil
 function Store:CharSnapshot(name)
@@ -383,7 +388,11 @@ function Store:CharSnapshot(name)
     }
   end
   local w = cleanIds(c.wishes)
-  return { r = c.dataRev or 0, f = f, w = #w > 0 and w or nil }
+  local snap = { r = c.dataRev or 0, f = f, w = #w > 0 and w or nil }
+  if c.alts and #c.alts > 1 then
+    snap.a, snap.mn = c.alts, c.mainName
+  end
+  return snap
 end
 
 -- Prüft einen empfangenen Schnappschuss und gibt eine bereinigte Fassung zurück
@@ -424,7 +433,27 @@ function Store.CleanSnapshot(data)
   if #w > Store.SYNC_MAX_WISHES then
     return nil, "too many wishes"
   end
-  return { r = rev, f = f, w = w }
+  -- Twinks: Liste der Charaktere desselben Accounts (gilt erst, wenn beide Seiten sich nennen)
+  if data.a ~= nil and type(data.a) ~= "table" then
+    return nil, "alts"
+  end
+  local alts, seen = {}, {}
+  for _, n in ipairs(data.a or {}) do
+    local key = type(n) == "string" and #n <= 60 and normalize(n) or nil
+    if key and not seen[key] then
+      seen[key] = true
+      alts[#alts + 1] = key
+    end
+  end
+  if #alts > Store.SYNC_MAX_ALTS then
+    return nil, "too many alts"
+  end
+  table.sort(alts, function(x, y) return GH.Names.Less(x, y) end)
+  local main = type(data.mn) == "string" and normalize(data.mn) or nil
+  if main and not seen[main] then
+    main = nil
+  end
+  return { r = rev, f = f, w = w, a = alts, mn = main }
 end
 
 -- Schnappschuss eines anderen Spielers übernehmen, wenn er neuer ist (höhere dataRev).
@@ -448,6 +477,8 @@ function Store:ApplyRemoteChar(name, data, extra)
   end
   c.professions = profs
   c.wishes = #clean.w > 0 and clean.w or nil
+  c.alts = #clean.a > 1 and clean.a or nil
+  c.mainName = c.alts and clean.mn or nil
   c.dataRev = clean.r
   c.hasAddon = true
   if extra and type(extra.version) == "string" then
@@ -506,6 +537,119 @@ function Store:BumpOwnRev(name, atLeast)
     c.dataRev = atLeast + 1
   end
   return c.dataRev
+end
+
+----------------------------------------------------------------------
+-- Twinks: SavedVariables gelten für den ganzen Account, darum kennt das Addon alle eigenen
+-- Charaktere sicher. Andere Spieler gelten als verknüpft, wenn sich beide Charaktere
+-- gegenseitig in ihrer Liste nennen.
+----------------------------------------------------------------------
+
+-- Eigener Charakter hat sich eingeloggt. Rückgabe: true, wenn sich die Liste geändert hat
+function Store:RegisterOwnChar(name)
+  local key = normalize(name)
+  if not key then
+    return false
+  end
+  local acc = self.db.account
+  local changed = not acc.chars[key]
+  acc.chars[key] = true
+  if not acc.main or not acc.chars[acc.main] then
+    acc.main = key
+    changed = true
+  end
+  return self:RefreshOwnAlts() or changed
+end
+
+function Store:SetMain(name)
+  local key = normalize(name)
+  if not key or not self.db.account.chars[key] then
+    return false
+  end
+  self.db.account.main = key
+  self:RefreshOwnAlts()
+  return true
+end
+
+-- Eigene Charaktere in der Gilde (nur die werden geteilt), sortiert
+function Store:OwnChars()
+  local list = {}
+  for key in pairs(self.db.account.chars) do
+    local c = self.db.chars[key]
+    if c and c.inGuild ~= false then
+      list[#list + 1] = key
+    end
+  end
+  table.sort(list, function(x, y) return GH.Names.Less(x, y) end)
+  return list
+end
+
+function Store:IsOwnChar(name)
+  local key = normalize(name)
+  return key ~= nil and self.db.account.chars[key] == true
+end
+
+-- Twink-Liste und Hauptcharakter in die eigenen Datensätze schreiben (dataRev nur bei Änderung)
+function Store:RefreshOwnAlts()
+  local list = self:OwnChars()
+  local main = self.db.account.main
+  local changed = false
+  for _, key in ipairs(list) do
+    local c = self.db.chars[key]
+    local alts = #list > 1 and list or nil
+    local mn = alts and main or nil
+    if not sameList(c.alts or {}, alts or {}) or c.mainName ~= mn then
+      c.alts = alts and { unpack(alts) } or nil
+      c.mainName = mn
+      c.dataRev = (c.dataRev or 0) + 1
+      changed = true
+    end
+  end
+  return changed
+end
+
+-- Alle Charaktere derselben Person (mit name selbst), gegenseitig bestätigt
+function Store:LinkedChars(name)
+  local key = normalize(name)
+  if not key then
+    return {}
+  end
+  if self.db.account.chars[key] then
+    return self:OwnChars()
+  end
+  local c = self.db.chars[key]
+  local out = { key }
+  for _, other in ipairs(c and c.alts or {}) do
+    if other ~= key then
+      local o = self.db.chars[other]
+      local confirmed = false
+      for _, back in ipairs(o and o.alts or {}) do
+        if back == key then confirmed = true end
+      end
+      if confirmed then out[#out + 1] = other end
+    end
+  end
+  table.sort(out, function(x, y) return GH.Names.Less(x, y) end)
+  return out
+end
+
+-- Hauptcharakter der Person (sonst der Charakter selbst)
+function Store:MainOf(name)
+  local key = normalize(name)
+  if not key then
+    return nil
+  end
+  if self.db.account.chars[key] then
+    return self.db.account.main or key
+  end
+  local c = self.db.chars[key]
+  local main = c and c.mainName
+  if main then
+    for _, k in ipairs(self:LinkedChars(key)) do
+      if k == main then return main end
+    end
+  end
+  return key
 end
 
 ----------------------------------------------------------------------

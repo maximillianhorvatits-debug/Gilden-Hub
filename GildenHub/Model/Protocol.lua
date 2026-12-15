@@ -34,7 +34,10 @@ Protocol.Types = {
   ORDER = true,
   ORDER_ACK = true,
   OSUM = true, -- Auftragsstände (M7)
-  OREQ = true, -- Aufträge anfordern (M7)
+  OREQ = true, -- Datensätze anfordern (M7)
+  EVENT = true, -- Termin
+  SIGNUP = true, -- Anmeldung zu einem Termin
+  GBANK = true, -- Gildenbank-Fach
 }
 
 -- ---------------------------------------------------------------------------

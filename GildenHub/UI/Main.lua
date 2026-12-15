@@ -27,6 +27,8 @@ local TABS = {
   { key = "professions", label = "TAB_PROFESSIONS" },
   { key = "recipes", label = "TAB_RECIPES" },
   { key = "orders", label = "TAB_ORDERS" },
+  { key = "events", label = "TAB_EVENTS" },
+  { key = "bank", label = "TAB_BANK" },
 }
 
 -- Module tragen hier ihren Inhalt ein: UI.panels[key] = { Create = fn(parent), Refresh = fn() }

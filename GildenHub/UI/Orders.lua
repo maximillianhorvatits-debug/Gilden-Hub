@@ -82,12 +82,17 @@ function Panel.BuildRows(view)
   if not me then
     return {}
   end
+  -- Herstellen/Bestellt: auch Aufträge meiner Twinks (Aktionen nur auf dem jeweiligen Charakter)
   if view == "crafting" then
-    for _, g in ipairs(O().CraftingFor(all, me)) do
-      for _, id in ipairs(g.ids) do ids[#ids + 1] = id end
+    for _, who in ipairs(S().MyChars()) do
+      for _, g in ipairs(O().CraftingFor(all, who)) do
+        for _, id in ipairs(g.ids) do ids[#ids + 1] = id end
+      end
     end
   elseif view == "requested" then
-    ids = O().RequestedBy(all, me)
+    for _, who in ipairs(S().MyChars()) do
+      for _, id in ipairs(O().RequestedBy(all, who)) do ids[#ids + 1] = id end
+    end
     -- offene zuerst, abgeschlossene ans Ende (neueste zuerst)
     table.sort(ids, function(a, b)
       local fa, fb = O().IsFinal(all[a].status), O().IsFinal(all[b].status)
@@ -509,6 +514,15 @@ local function updateActions(shopping)
   end
   local can = S().Actions(o)
   local note = o.note ~= "" and (" · " .. o.note) or ""
+  -- Auftrag eines Twinks: nur Hinweis, auf welchem Charakter er bearbeitet wird
+  local me = S().Me()
+  local other = nil
+  if not GH.Names.Equal(o.requester, me) and not (o.crafter and GH.Names.Equal(o.crafter, me)) then
+    other = S().IsMine(o.crafter) and o.crafter or (S().IsMine(o.requester) and o.requester) or nil
+  end
+  if other then
+    note = note .. " |cff66ccff" .. string.format(L.ORDER_ON_ALT, other) .. "|r"
+  end
   a.label:SetText(string.format("%s x%d · %s%s", S().ItemText(o), o.quantity, materialsText(o.materials), note))
   a.next.status = can.next
   a.next:SetText(can.next and L[NEXT_LABEL[can.next]] or "")

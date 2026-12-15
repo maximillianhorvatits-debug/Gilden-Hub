@@ -106,6 +106,10 @@ function Tooltip.Init()
     if line then
       tooltip:AddLine(line, 1, 0.82, 0, true)
     end
+    local inBank = data and data.id and GH.BankService and GH.BankService.Count(data.id) or 0
+    if inBank > 0 then
+      tooltip:AddLine(string.format(L.TOOLTIP_BANK, inBank), 0.6, 0.8, 0.6)
+    end
     local wish = Tooltip.WishLineFor(data and data.id)
     if wish then
       tooltip:AddLine(wish, 0.4, 0.8, 1, true)

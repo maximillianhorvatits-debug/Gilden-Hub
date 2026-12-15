@@ -23,6 +23,26 @@ function Service.Me()
   return me and GH.NormalizeName(me) or nil
 end
 
+-- Alle eigenen Charaktere (Twinks dieses Accounts in der Gilde), der aktuelle zuerst
+function Service.MyChars()
+  local me = Service.Me()
+  local out = { me }
+  for _, n in ipairs(GH.store and GH.store:OwnChars() or {}) do
+    if n ~= me then out[#out + 1] = n end
+  end
+  return out
+end
+
+function Service.IsMine(name)
+  if not name then
+    return false
+  end
+  for _, n in ipairs(Service.MyChars()) do
+    if GH.Names.Equal(n, name) then return true end
+  end
+  return false
+end
+
 -- Offizier = Gildenrang mit Index <= config.officerRankIndex (0 = Gildenmeister)
 function Service.IsOfficer(name)
   local c = GH.store and GH.store:GetChar(name)
@@ -142,8 +162,8 @@ function Service.OnRemote(order)
   local me = Service.Me()
   -- Hinweis im Chat, wenn mich der Auftrag betrifft
   if me and not GH.Names.Equal(o.updatedBy, me) then
-    local mine = o.crafter and GH.Names.Equal(o.crafter, me)
-    local myOrder = GH.Names.Equal(o.requester, me)
+    local mine = o.crafter and Service.IsMine(o.crafter)
+    local myOrder = Service.IsMine(o.requester)
     if not before and (mine or (o.crafter == nil and o.recipeId and GH.store:Knows(me, o.recipeId))) then
       GH.Print(L.ORDER_NEW_FOR_ME, o.requester, Service.ItemText(o), o.quantity)
     elseif before and before.status ~= o.status and (mine or myOrder) then
@@ -179,11 +199,12 @@ end
 function Service.Counts()
   local me = Service.Me()
   local all = orders()
-  local crafting = 0
-  for _, g in ipairs(O.CraftingFor(all, me)) do crafting = crafting + #g.ids end
-  local requested = 0
-  for _, id in ipairs(O.RequestedBy(all, me)) do
-    if not O.IsFinal(all[id].status) then requested = requested + 1 end
+  local crafting, requested = 0, 0
+  for _, who in ipairs(Service.MyChars()) do
+    for _, g in ipairs(O.CraftingFor(all, who)) do crafting = crafting + #g.ids end
+    for _, id in ipairs(O.RequestedBy(all, who)) do
+      if not O.IsFinal(all[id].status) then requested = requested + 1 end
+    end
   end
   local open = #O.OpenFor(all, me, function(a, id) return GH.store:Knows(a, id) end)
   return crafting, requested, open
@@ -219,9 +240,9 @@ function Service.Summary()
     return out
   end
   for _, o in pairs(orders()) do
-    if o.crafter and GH.Names.Equal(o.crafter, me) and (o.status == O.Status.OPEN or o.status == O.Status.ACCEPTED) then
+    if o.crafter and Service.IsMine(o.crafter) and (o.status == O.Status.OPEN or o.status == O.Status.ACCEPTED) then
       out.waiting = out.waiting + 1
-    elseif GH.Names.Equal(o.requester, me) and o.status == O.Status.CRAFTED then
+    elseif Service.IsMine(o.requester) and o.status == O.Status.CRAFTED then
       out.ready = out.ready + 1
     end
   end
@@ -264,6 +285,7 @@ function Service.OnLogin()
     C_Timer.After(Service.NOTICE_DELAY, function()
       if type(IsInGuild) ~= "function" or IsInGuild() then
         Service.LoginNotice()
+        if GH.EventService then GH.EventService.LoginNotice() end
       end
     end)
   end
