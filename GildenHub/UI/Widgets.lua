@@ -15,11 +15,41 @@ function Widgets.CreateTable(parent, columns, opts)
   local x = 0
   t.headers = {}
   for _, col in ipairs(columns) do
-    local h = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    h:SetPoint("TOPLEFT", (opts.x or 0) + x + 2, opts.y or 0)
-    h:SetText(col.label)
+    local h
+    if opts.onSort and not col.noSort then
+      -- Sortierbarer Spaltenkopf wie im Auktionshaus: Klick sortiert, nochmal dreht um
+      h = CreateFrame("Button", nil, parent)
+      h:SetSize(col.width - 2, 18)
+      h:SetPoint("TOPLEFT", (opts.x or 0) + x, (opts.y or 0) + 3)
+      local bg = h:CreateTexture(nil, "BACKGROUND")
+      bg:SetAllPoints()
+      bg:SetColorTexture(0.2, 0.17, 0.12, 0.9)
+      local hl = h:CreateTexture(nil, "HIGHLIGHT")
+      hl:SetAllPoints()
+      hl:SetColorTexture(1, 0.82, 0, 0.12)
+      h:SetNormalFontObject("GameFontNormalSmall")
+      h:SetText(col.label)
+      h:GetFontString():SetPoint("LEFT", 4, 0)
+      h:SetScript("OnClick", function() opts.onSort(col.key) end)
+    else
+      h = parent:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+      h:SetPoint("TOPLEFT", (opts.x or 0) + x + 2, opts.y or 0)
+      h:SetText(col.label)
+    end
     t.headers[col.key] = h
     x = x + col.width
+  end
+
+  -- Pfeil am sortierten Spaltenkopf
+  function t:SetSortIndicator(key, descending)
+    for _, col in ipairs(self.columns) do
+      local h = self.headers[col.key]
+      local text = col.label
+      if col.key == key then
+        text = text .. (descending and " v" or " ^")
+      end
+      h:SetText(text)
+    end
   end
 
   local list = CreateFrame("Frame", nil, parent)
@@ -55,7 +85,10 @@ function Widgets.CreateTable(parent, columns, opts)
       row:SetScript("OnEnter", function(self)
         if self.data then opts.onEnter(self, self.data) end
       end)
-      row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+      row:SetScript("OnLeave", function(self)
+        if opts.onLeave then opts.onLeave(self) end
+        GameTooltip:Hide()
+      end)
     end
     if opts.onClick then
       row:SetScript("OnClick", function(self)

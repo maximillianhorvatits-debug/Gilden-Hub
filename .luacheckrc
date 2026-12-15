@@ -17,6 +17,7 @@ read_globals = {
   "C_ClassColor", "LOCALIZED_CLASS_NAMES_MALE", "GameTooltip",
   "GetProfessions", "GetProfessionInfo", "C_TradeSkillUI", "date",
   "C_Spell", "TooltipDataProcessor", "Enum", "ItemRefTooltip",
+  "C_Item", "C_PlayerInfo", "UnitLevel", "IsModifiedClick", "GetCVarBool", "GameTooltip_ShowCompareItem",
 }
 
 files["tests/**"] = { std = "+busted" }

@@ -121,9 +121,27 @@ describe("Addon lädt in Schein-Umgebung", function()
           return ids
         end,
         GetRecipeInfo = function(id) return { recipeID = id, name = "R" .. id, learned = id % 2 == 0 } end,
-        GetRecipeSchematic = function(id) return { recipeID = id, outputItemID = 5000 + id } end,
+        GetRecipeSchematic = function(id)
+          return { recipeID = id, outputItemID = 5000 + id, quantityMin = 1, reagentSlotSchematics = {
+            { reagentType = 1, quantityRequired = 4, reagents = { { itemID = 900 } } },
+            { reagentType = 0, quantityRequired = 1, reagents = { { itemID = 901 } } }, -- optional, wird ignoriert
+          } }
+        end,
       },
       C_Spell = { GetSpellName = function(id) return "Spell" .. id end },
+      C_Item = {
+        GetItemInfo = function(id)
+          if id == 900 then return "Leichtes Leder", "link900", 1, 5, 0, "", "", 20, "", 111, 0, 7, 6 end
+          if id >= 7000 then return "Item" .. id, "link" .. id, 2, 20, 15, "", "", 1, "", 222, 0, 4, 2 end
+          return nil
+        end,
+        GetItemInfoInstant = function(id) return id, "", "", "", 333, 15, 0 end,
+        RequestLoadItemDataByID = function() _G._itemRequests = (_G._itemRequests or 0) + 1 end,
+        GetItemClassInfo = function(c) return "Klasse" .. c end,
+        GetItemQualityColor = function() return 0.1, 0.2, 0.3 end,
+      },
+      C_PlayerInfo = { CanUseItem = function() return true end },
+      UnitLevel = function() return 57 end,
       Enum = { TooltipDataType = { Item = 0 } },
       TooltipDataProcessor = {
         AddTooltipPostCall = function(_, fn) _G._tooltipFn = fn end,
@@ -140,7 +158,7 @@ describe("Addon lädt in Schein-Umgebung", function()
       _G[k] = v or nil
     end
     _G.LibStub, _G.GildenHub, _G.GildenHubDB, _G._rosterRequests = nil, nil, nil, nil
-    _G._tsOpen, _G._tsLinked, _G._tsCount, _G._tooltipFn = nil, nil, nil, nil
+    _G._tsOpen, _G._tsLinked, _G._tsCount, _G._tooltipFn, _G._itemRequests = nil, nil, nil, nil, nil
   end)
 
   it("lädt alle Dateien, initialisiert die DB und reagiert auf Befehle", function()
@@ -279,6 +297,41 @@ describe("Addon lädt in Schein-Umgebung", function()
     added = nil
     _G._tooltipFn(tip, { id = 1 })
     assert.is_nil(added)
+    -- Rezepte-Tab: Reagenzien, Gegenstandsdaten, Filter, Tooltip
+    assert.are.same({ { 900, 4 } }, ns.db.recipeInfo[2004].reagents)
+    local panel = ns.UI.panels.recipes
+    panel.state.query = ""
+    panel.Refresh()
+    assert.are.equal("5 Rezepte gefunden", ns.UI.frame.status:GetText())
+    local built = panel.BuildRows()
+    assert.are.equal(20, built[1].ilvl)
+    assert.are.equal(15, built[1].reqLevel)
+    assert.are.equal(4, built[1].classID)
+    panel.state.filter.maxLevel = 10
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.maxLevel = nil
+    panel.state.filter.qualities[2] = false
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.qualities[2] = true
+    panel.state.filter.classID = 7
+    panel.Refresh()
+    assert.are.equal("0 Rezepte gefunden", ns.UI.frame.status:GetText())
+    panel.state.filter.classID = nil
+    panel.state.filter.sortKey = "ilvl"
+    panel.Refresh()
+
+    local lines, itemShown = {}, nil
+    _G.GameTooltip = setmetatable({
+      AddLine = function(_, text) lines[#lines + 1] = text end,
+      SetItemByID = function(_, id) itemShown = id end,
+    }, { __index = function() return function() end end })
+    panel.ShowTooltip({}, built[1])
+    assert.are.equal(built[1].item, itemShown)
+    local tipText = table.concat(lines, "\n")
+    assert.matches("Materialien", tipText)
+    assert.matches("4x |T111:14:14|t Leichtes Leder", tipText, 1, true)
     ns.UI.SelectTab("members")
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet

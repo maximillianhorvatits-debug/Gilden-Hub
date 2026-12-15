@@ -174,6 +174,28 @@ end
 
 -- Rezeptname und hergestellter Gegenstand je Rezept-ID merken (für Suche und Tooltip,
 -- auch wenn das Fenster zu ist). Nur Einträge, die noch fehlen, damit es schnell bleibt.
+-- Version des Cache-Formats. Ältere Einträge werden beim nächsten Scan neu gelesen.
+-- 2: mit Reagenzien (reagents = { {itemID, Anzahl}, ... }) und Menge (qty)
+Professions.CACHE_FORMAT = 2
+
+-- Basis-Reagenzien aus GetRecipeSchematic(id).reagentSlotSchematics:
+-- reagentType 1 = Basic (Enum.CraftingReagentType), reagents[1].itemID, quantityRequired.
+local BASIC_REAGENT = (Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic) or 1
+
+local function readReagents(schematic)
+  local out = {}
+  for _, slot in ipairs(schematic.reagentSlotSchematics or {}) do
+    local first = slot.reagents and slot.reagents[1]
+    if slot.reagentType == BASIC_REAGENT and first and first.itemID and (slot.quantityRequired or 0) > 0 then
+      out[#out + 1] = { first.itemID, slot.quantityRequired }
+    end
+  end
+  return out
+end
+Professions.ReadReagents = readReagents
+
+-- Rezeptname, hergestellter Gegenstand und Reagenzien je Rezept-ID merken (für Suche, Filter
+-- und Tooltip, auch wenn das Fenster zu ist). Nur fehlende oder veraltete Einträge, damit es schnell bleibt.
 function Professions.CacheRecipeInfo(profName, data)
   local db = GH.store.db
   db.recipeInfo = db.recipeInfo or {}
@@ -181,14 +203,19 @@ function Professions.CacheRecipeInfo(profName, data)
   local added = 0
   for _, id in ipairs(data.all) do
     local entry = cache[id]
-    if not entry or entry.prof ~= profName then
+    if not entry or entry.prof ~= profName or entry.v ~= Professions.CACHE_FORMAT then
       local info = data.infos[id]
-      local item
+      local item, reagents, qty
       local schematic = tsuiCall("GetRecipeSchematic", id, false)
       if type(schematic) == "table" then
         item = schematic.outputItemID
+        qty = schematic.quantityMin
+        reagents = readReagents(schematic)
       end
-      cache[id] = { name = info and info.name, item = item, prof = profName, cat = info and info.categoryID }
+      cache[id] = {
+        v = Professions.CACHE_FORMAT, name = info and info.name, item = item, qty = qty,
+        prof = profName, cat = info and info.categoryID, reagents = reagents,
+      }
       added = added + 1
     end
   end

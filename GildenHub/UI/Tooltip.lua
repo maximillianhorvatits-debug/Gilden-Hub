@@ -40,6 +40,10 @@ function Tooltip.Init()
     if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then
       return
     end
+    local owner = tooltip.GetOwner and tooltip:GetOwner()
+    if owner and owner.ghSkipCraftableLine then
+      return
+    end
     local line = Tooltip.LineFor(data and data.id)
     if line then
       tooltip:AddLine(line, 1, 0.82, 0, true)
