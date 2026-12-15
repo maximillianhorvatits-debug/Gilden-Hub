@@ -10,6 +10,8 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 - M3: Tab „Berufe“ (Charaktere je Beruf nach Skill), Tab „Rezepte“ mit Suche „Wer kann X?“ nach Rezept oder Charakter und Berufsfilter, Item-Tooltip „Herstellbar von“, Berufe im Tooltip der Mitgliederliste. Rezeptnamen und hergestellte Gegenstände werden beim Scan in `GildenHubDB.recipeInfo` gemerkt.
 - Rezepte-Tab im Auktionshaus-Stil: Kategorie-Leiste links (Beruf, Gegenstandsart), Suchleiste, Filter-Menü (Stufenreichweite, Nur nutzbare, Seltenheit), sortierbare Spalten Stufe und Gegenstandsstufe, Item-Tooltip mit Vergleich (Umschalt) und benötigten Materialien.
 - 0.4.0: Gegenstandsarten-Baum wie im Auktionshaus (Waffen, Rüstung nach Material und Platz, Behälter, Verbrauchbares, Handwerkswaren, …; nur ein Zweig offen, leere Knoten ausgeblendet) statt Berufsfilter. Ganzes Fenster in Blizzard-Optik: Porträtrahmen, Reiter unten, Suchfeld mit Lupe, Filter-Knöpfe, dunkle Listen mit Streifen, sortierbaren Spaltenköpfen und Scrollleiste. Fehlt eine Vorlage im Client, wird eine einfache Ersatzoptik genutzt (`/gh debug ui`).
+- M4 (0.5.0): Sync über Addon-Nachrichten im Gildenkanal. Beim Login sendet jeder HELLO mit seinem Datenstand; wer Neueres kennt, schickt den Berufs-Schnappschuss (Berufe, Skill, Rezept-IDs) nach zufälliger Pause, Daten von Offline-Mitgliedern werden weitergeleitet. Eigene Änderungen nach einem Scan werden automatisch verteilt. Warteschlange mit Drosselung (max. 1 Nachricht/s nach kurzem Guthaben), Teilung in 255-Byte-Stücke mit Prüfsumme. Fremde Rezeptnamen werden über die Rezept-ID nachgeladen.
+- 0.5.1: Klick auf ein Rezept klappt darunter die Materialien mit „Vorhanden / Benötigt“ auf (grün genug, rot fehlt), Filter „Material vorhanden“, Aktualisierung bei `BAG_UPDATE_DELAYED`. Der Tooltip zeigt die Taschenmenge ebenfalls.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -20,6 +22,8 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 | `/gh` | Fenster öffnen/schließen |
 | `/gh debug` | Client-Version, Locale, DB, Libs und verfügbare APIs ausgeben |
 | `/gh debug prof` | Rohdaten zu Berufen, offenem Berufsfenster, Rezepten und Scan-Log |
+| `/gh debug sync` | Sync-Aktivität: gesendet, empfangen, Warteschlange, Drosselung, Mitglieder mit Addon, letzte Ereignisse |
+| `/gh sync` | Datenabgleich mit der Gilde sofort anstoßen |
 | `/gh debug items` | Gegenstandsart (Klasse, Unterklasse, Platz) je Rezept und der Knoten im Filterbaum |
 | `/gh debug ui` | Welche Blizzard-Vorlagen und Grafiken gefunden wurden bzw. fehlen |
 | `/gh debug roster` | Rohdaten der Gildenliste (Namen mit Byte-Analyse, Ränge, zuletzt online) |

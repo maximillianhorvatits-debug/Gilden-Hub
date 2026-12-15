@@ -108,6 +108,9 @@ function Professions.ScanSkills()
     end
   end
   log("Skills gescannt, %d geändert", changed)
+  if changed > 0 and GH.Net then
+    GH.Net.OwnDataChanged()
+  end
 end
 
 ----------------------------------------------------------------------
@@ -225,6 +228,42 @@ function Professions.CacheRecipeInfo(profName, data)
   end
 end
 
+-- Rezepte anderer Spieler (aus dem Sync): Name und Gegenstand ohne offenes Berufsfenster
+-- versuchen (GetRecipeInfo/GetRecipeSchematic mit beliebiger ID, Feature-Detection).
+-- Klappt es nicht, nimmt die Suche den Zaubernamen (C_Spell.GetSpellName).
+function Professions.CacheRemoteRecipes(profName, ids)
+  local db = GH.store.db
+  db.recipeInfo = db.recipeInfo or {}
+  local cache = db.recipeInfo
+  local added = 0
+  for _, id in ipairs(ids) do
+    if not cache[id] then
+      local info = tsuiCall("GetRecipeInfo", id)
+      local schematic = tsuiCall("GetRecipeSchematic", id, false)
+      local item, qty, reagents
+      if type(schematic) == "table" then
+        item, qty, reagents = schematic.outputItemID, schematic.quantityMin, readReagents(schematic)
+      end
+      local name = type(info) == "table" and info.name or nil
+      if not name and C_Spell and type(C_Spell.GetSpellName) == "function" then
+        name = C_Spell.GetSpellName(id)
+      end
+      if name or item then
+        cache[id] = {
+          v = Professions.CACHE_FORMAT, name = name, item = item, qty = qty, prof = profName,
+          cat = type(info) == "table" and info.categoryID or nil, reagents = reagents, remote = true,
+        }
+        added = added + 1
+      end
+    end
+  end
+  if added > 0 then
+    Professions.cacheVersion = (Professions.cacheVersion or 0) + 1
+    log("%s: %d fremde Rezepte im Cache ergänzt", profName, added)
+  end
+  return added
+end
+
 local retries = 0
 
 function Professions.ScanRecipes()
@@ -270,6 +309,9 @@ function Professions.ScanRecipes()
   end
   retries = 0
   if changed then
+    if GH.Net then
+      GH.Net.OwnDataChanged()
+    end
     GH.Print(L.RECIPES_SCANNED, name, #data.learned, #data.all)
     if GH.UI and GH.UI.Refresh then
       GH.UI.Refresh()

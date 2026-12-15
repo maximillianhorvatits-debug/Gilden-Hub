@@ -128,7 +128,23 @@ function Items.QualityColor(quality)
   return 1, 1, 1
 end
 
+-- Anzahl in den Taschen (ohne Bank). C_Item.GetItemCount (Forever 1.60.1), sonst GetItemCount
+function Items.BagCount(itemID)
+  local fn = api("GetItemCount") or (type(GetItemCount) == "function" and GetItemCount or nil)
+  if not fn or not itemID then
+    return 0
+  end
+  local ok, n = pcall(fn, itemID, false)
+  return ok and tonumber(n) or 0
+end
+
 function Items.OnLogin()
+  -- Tascheninhalt geändert: „Vorhanden / Benötigt“ und Filter „Material vorhanden“ auffrischen
+  GH.RegisterEvent("BAG_UPDATE_DELAYED", function()
+    if GH.UI and GH.UI.activeTab == "recipes" then
+      scheduleRefresh()
+    end
+  end)
   GH.RegisterEvent("ITEM_DATA_LOAD_RESULT", function(_, itemID, success)
     if success and requested[itemID] then
       requested[itemID] = nil

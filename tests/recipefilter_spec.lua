@@ -91,4 +91,27 @@ describe("RecipeFilter", function()
     assert.are.same({ 0, 4, 15 }, RF.Classes(rows()))
     assert.are.same({ 4 }, RF.Classes(rows(), "Lederverarbeitung"))
   end)
+
+  it("prüft Materialien gegen den Tascheninhalt", function()
+    local bag = { [900] = 6, [901] = 1 }
+    local count = function(id) return bag[id] or 0 end
+    local ok, list = RF.Materials({ { 900, 6 }, { 901, 2 } }, count)
+    assert.is_false(ok)
+    assert.are.same({ itemID = 900, need = 6, have = 6, ok = true }, list[1])
+    assert.are.same({ itemID = 901, need = 2, have = 1, ok = false }, list[2])
+    assert.is_true((RF.Materials({ { 900, 4 } }, count)))
+    local unknown, empty = RF.Materials(nil, count)
+    assert.is_nil(unknown)
+    assert.are.same({}, empty)
+  end)
+
+  it("Material vorhanden zeigt nur Rezepte mit genug Material", function()
+    local list = rows()
+    list[1].hasMaterials = true
+    list[2].hasMaterials = false
+    local f = RF.Defaults()
+    f.materialsOnly = true
+    assert.is_true(RF.IsActive(f))
+    assert.are.same({ 1 }, ids(RF.Apply(list, f, 60)))
+  end)
 end)
