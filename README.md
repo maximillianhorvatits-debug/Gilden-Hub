@@ -14,6 +14,7 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 - 0.5.1: Klick auf ein Rezept klappt darunter die Materialien mit „Vorhanden / Benötigt“ auf (grün genug, rot fehlt), Filter „Material vorhanden“, Aktualisierung bei `BAG_UPDATE_DELAYED`. Der Tooltip zeigt die Taschenmenge ebenfalls.
 - M5 (0.6.2): Umschalter „Vorhanden / Fehlend“ im Rezepte-Reiter. Fehlend = mitgelieferte Referenzliste (`Data/Recipes.lua`, 2175 Forever-Rezepte in 12 Berufen: mit Quelle, automatisch oder mit Forever-eigener ID, ohne nie eingeführte; dazu alles, was jemand in der Gilde gelernt hat) minus alles, was jemand in der Gilde kann. Filter nach benötigter Fertigkeit und Quelle (Lehrer, Händler, Quest, Behälter, Beute, automatisch). Die Gesamtliste aus dem Berufsfenster taugt nicht als Referenz: Sie enthält Hunderte nie eingeführte Rezepte.
 - 0.7.0: AH-Preise im Rezepte-Reiter (Wunsch von Max, abweichend von SPEC §7): Detailansicht mit Stückpreis und Summe je Material, Materialkosten, AH-Preis des Ergebnisses und Gewinn/Verlust; auch im Tooltip. GildenHub scannt nicht selbst, sondern liest Auctionator, Auctioneer oder TSM (erste mit Preis gewinnt). Ohne Preis-Addon steht „Kein AH-Preis“. Weitere Quellen über `GH.Prices.Register`.
+- 0.8.0 (M6): Aufträge. Reiter mit den Ansichten Herstellen, Bestellt und Offen, Dialog „Neuer Auftrag“ (Rezeptsuche, Menge, Material, Hersteller oder „Irgendwer“, Notiz), Aktionen Annehmen → Hergestellt → Erhalten, Bearbeiten, Abbrechen, Neu zuweisen (Offiziere). Im Rezepte-Reiter legt „» Auftrag anlegen“ in der Detailansicht direkt einen Auftrag an. Änderungen gehen sofort als ORDER-Nachricht an alle, die online sind; Nachholen für Offline-Spieler folgt mit M7.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -26,6 +27,7 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 | `/gh debug prof` | Rohdaten zu Berufen, offenem Berufsfenster, Rezepten und Scan-Log |
 | `/gh debug prices` | Angemeldete und verfügbare Preisquellen, Beispielpreise |
 | `/gh debug missing` | Referenzliste, verworfene Retail-Rezepte, Kategorien und fehlende Rezepte je Beruf |
+| `/gh debug orders` | Alle Aufträge mit Status, Beteiligten und möglichen Aktionen |
 | `/gh debug sync` | Sync-Aktivität: gesendet, empfangen, Warteschlange, Drosselung, Mitglieder mit Addon, letzte Ereignisse |
 | `/gh sync` | Datenabgleich mit der Gilde sofort anstoßen |
 | `/gh debug items` | Gegenstandsart (Klasse, Unterklasse, Platz) je Rezept und der Knoten im Filterbaum |

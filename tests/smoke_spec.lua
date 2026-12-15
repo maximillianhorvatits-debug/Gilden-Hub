@@ -403,7 +403,9 @@ describe("Addon lädt in Schein-Umgebung", function()
     assert.is_true(panel.DetailRows(first)[2].ok)
     -- ohne Preis-Addon: Hinweis statt Preis
     local rowsNoPrice = panel.DetailRows(first)
-    assert.are.equal("info", rowsNoPrice[#rowsNoPrice].detail)
+    assert.are.equal("info", rowsNoPrice[#rowsNoPrice - 1].detail)
+    -- letzte Detailzeile: „» Auftrag anlegen“
+    assert.are.equal("order", rowsNoPrice[#rowsNoPrice].detail)
     -- AH-Preise über Auctionator: Material 900 kostet 50c, Ergebnis 1g
     _G.Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(caller, id)
       assert.are.equal("GildenHub", caller)
@@ -418,6 +420,7 @@ describe("Addon lädt in Schein-Umgebung", function()
     assert.are.equal(10000, priced[4].value)
     assert.are.equal("profit", priced[5].detail)
     assert.are.equal(9800, priced[5].value)
+    assert.are.equal("order", priced[6].detail)
     panel.Refresh()
     before = #printed
     slash("debug prices")
@@ -454,6 +457,79 @@ describe("Addon lädt in Schein-Umgebung", function()
     assert.matches("Daten: ProfessionDB", report)
     assert.matches("Schmiedekunst: Referenz %d+, Gilde kann 2, fehlend", report)
     panel.SetMode("known")
+
+    -- M6: Aufträge. Pét Nat bestellt bei Bernd (kann 2661), Bernd nimmt an und stellt her,
+    -- Pét Nat bestätigt den Erhalt. Live-Abgleich über ORDER-Nachrichten.
+    local op = ns.UI.panels.orders
+    local function receiveOrder(by, order)
+      local msg = ns.Protocol.Encode("ORDER", { o = by, d = order })
+      for _, frame in ipairs(ns.Protocol.Split(msg, 250)) do
+        onEvent(eventFrame, "CHAT_MSG_ADDON", "GILDENHUB", frame, "GUILD", by)
+      end
+    end
+    local function sentOrder()
+      for _, m in ipairs(_G._addonSent) do
+        if m.msg:find("ORDER:", 1, true) then return true end
+      end
+      return false
+    end
+    local d = op.OpenNew(2661)
+    assert.are.equal("orders", ns.UI.activeTab)
+    assert.are.equal(2661, d.fields.recipeId)
+    d.fields.crafter = "Bernd von Testhausen"
+    d.fields.quantity = 0
+    assert.is_nil(op.SubmitDialog())
+    assert.are.equal("Menge muss 1 bis 999 sein.", d.error:GetText())
+    d.fields.quantity = 2
+    local order = op.SubmitDialog()
+    assert.are.equal("Pét Nat#1", order.id)
+    assert.are.equal("OFFEN", order.status)
+    assert.is_true(sentOrder())
+    assert.are.equal("Aufträge: 0 herstellen · 1 bestellt · 0 offen", ns.UI.frame.status:GetText())
+    -- Bernd nimmt an (Fälschung durch Carla wird abgelehnt)
+    local bctx = { actor = "Bernd von Testhausen", now = 1800000100 }
+    local accepted = ns.Orders.Transition(order, "ANGENOMMEN", bctx)
+    local forged = ns.Orders.Transition(order, "ANGENOMMEN", bctx)
+    forged.updatedBy = "Carla Muster"
+    receiveOrder("Carla Muster", forged)
+    assert.are.equal("OFFEN", ns.db.orders[order.id].status)
+    before = #printed
+    receiveOrder("Bernd von Testhausen", accepted)
+    assert.are.equal("ANGENOMMEN", ns.db.orders[order.id].status)
+    assert.matches("Angenommen %(von Bernd von Testhausen%)", table.concat(printed, "\n", before + 1))
+    local crafted = ns.Orders.Transition(accepted, "HERGESTELLT", { actor = "Bernd von Testhausen", now = 1800000200 })
+    receiveOrder("Bernd von Testhausen", crafted)
+    local can = ns.OrderService.Actions(ns.db.orders[order.id])
+    assert.are.equal("UEBERGEBEN", can.next)
+    assert.is_false(can.edit)
+    op.state.view = "requested"
+    op.state.selected = order.id
+    op.Refresh()
+    assert.is_true(ns.OrderService.Transition(order.id, can.next) ~= nil)
+    assert.are.equal("UEBERGEBEN", ns.db.orders[order.id].status)
+    assert.are.equal("Aufträge: 0 herstellen · 0 bestellt · 0 offen", ns.UI.frame.status:GetText())
+    -- Bernd bestellt „irgendwer“ ein Rezept, das Pét Nat kann: landet unter „Offen“
+    local open = ns.Orders.Create({ requester = "Bernd von Testhausen", recipeId = 2002, quantity = 1 },
+      "Bernd von Testhausen#1", 1800000300)
+    before = #printed
+    receiveOrder("Bernd von Testhausen", open)
+    assert.matches("Neuer Auftrag von Bernd von Testhausen", table.concat(printed, "\n", before + 1))
+    assert.are.equal("Aufträge: 0 herstellen · 0 bestellt · 1 offen", ns.UI.frame.status:GetText())
+    assert.are.equal(1, #op.BuildRows("open"))
+    -- Annehmen macht mich zum Hersteller
+    local mine = ns.OrderService.Transition(open.id, "ANGENOMMEN")
+    assert.are.equal("Pét Nat", mine.crafter)
+    assert.are.equal("Aufträge: 1 herstellen · 0 bestellt · 0 offen", ns.UI.frame.status:GetText())
+    -- Bearbeiten und Abbrechen eines eigenen Auftrags
+    local second = ns.OrderService.Create({ recipeId = 2661, quantity = 1 })
+    assert.are.equal("Pét Nat#2", second.id)
+    assert.are.equal(5, ns.OrderService.Edit(second.id, { quantity = 5 }).quantity)
+    assert.are.equal("ABGEBROCHEN", ns.OrderService.Transition(second.id, "ABGEBROCHEN").status)
+    before = #printed
+    slash("debug orders")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("== Aufträge ==", report, 1, true)
+    assert.matches("Pét Nat#1", report, 1, true)
     ns.UI.SelectTab("members")
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet

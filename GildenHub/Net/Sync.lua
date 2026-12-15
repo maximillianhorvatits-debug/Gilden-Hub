@@ -302,6 +302,7 @@ function Net.OnLogin()
     now = serverNow,
     isOnline = isOnline,
     onChange = onChange,
+    onOrder = function(order) return GH.OrderService.OnRemote(order) end,
   })
   if not Net.Available() then
     log("C_ChatInfo fehlt, kein Sync")

@@ -8,6 +8,7 @@
 --   PROF  { o = Absender, c = Charakter, v = Addon-Version des Charakters,
 --           r = dataRev, f = { Berufe ... } }   -- Schnappschuss (Store:CharSnapshot)
 --   REQ   { o = Absender, c = Charakter }      -- bitte Daten von c schicken
+--   ORDER { o = Absender, d = Auftrag }        -- Auftrag angelegt oder geändert (Model/Orders.lua)
 --
 -- Regeln:
 --   * Jeder Charakter ist für seine Daten maßgeblich; höhere dataRev gewinnt.
@@ -54,6 +55,7 @@ function Sync.New(opts)
   self.now = opts.now or function() return 0 end
   self.isOnline = opts.isOnline or function() return false end
   self.onChange = opts.onChange or function() end
+  self.onOrder = opts.onOrder or function() return false end
   self.lastSent = {} -- [Name] = { rev, time }
   self.stats = { sent = {}, received = {}, applied = 0, ignored = 0, errors = 0 }
   return self
@@ -160,6 +162,8 @@ function Sync:Receive(msgType, body)
     return self:OnProf(from, body)
   elseif msgType == "REQ" then
     return self:OnReq(from, body)
+  elseif msgType == "ORDER" then
+    return self:OnOrder(from, body)
   end
   return false
 end
@@ -263,6 +267,33 @@ function Sync:OnProf(_, body)
     end
   end
   return ok, why
+end
+
+-- Auftrag senden (nach eigener Änderung)
+function Sync:SendOrder(order)
+  local me = self:Me()
+  if me and type(order) == "table" then
+    self:Send("ORDER", { o = me, d = order })
+    return true
+  end
+  return false
+end
+
+-- Auftrag empfangen. Nur wer die letzte Änderung gemacht hat, darf sie senden
+-- (Weiterleiten für Offline-Mitglieder folgt in M7).
+function Sync:OnOrder(from, body)
+  local order = body.d
+  if type(order) ~= "table" or type(order.updatedBy) ~= "string" or nameKey(order.updatedBy) ~= from then
+    self.stats.errors = self.stats.errors + 1
+    return false
+  end
+  local ok = self.onOrder(order, from)
+  if ok then
+    self.stats.applied = self.stats.applied + 1
+  else
+    self.stats.ignored = self.stats.ignored + 1
+  end
+  return ok
 end
 
 function Sync:OnReq(_, body)

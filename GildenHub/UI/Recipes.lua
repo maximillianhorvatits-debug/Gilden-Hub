@@ -114,28 +114,7 @@ local function treeNames()
 end
 
 local function navButton(parent)
-  local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
-  b:SetSize(NAV_WIDTH, NAV_HEIGHT - 1)
-  b.normal = b:CreateTexture(nil, "BACKGROUND")
-  b.normal:SetAllPoints()
-  b.select = b:CreateTexture(nil, "ARTWORK")
-  b.select:SetAllPoints()
-  b.select:Hide()
-  local hl = b:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetAllPoints()
-  if not GH.UI.Style.SetAtlas(hl, GH.UI.Style.NAV_ATLAS.highlight) then
-    hl:SetColorTexture(1, 0.82, 0, 0.15)
-  end
-  if not GH.UI.Style.SetAtlas(b.select, GH.UI.Style.NAV_ATLAS.select) then
-    b.select:SetColorTexture(1, 0.82, 0, 0.25)
-  end
-  b:SetNormalFontObject("GameFontNormalSmall")
-  b:SetHighlightFontObject("GameFontHighlightSmall")
-  b:SetText(" ")
-  local fs = b:GetFontString()
-  fs:SetJustifyH("LEFT")
-  fs:SetWordWrap(false)
-  return b
+  return W.NavButton(parent, NAV_WIDTH, NAV_HEIGHT - 1)
 end
 
 local function itemTreeLabel(node)
@@ -269,16 +248,7 @@ local function levelBox(parent, onChange)
   return box
 end
 
-local function check(parent, label, onClick)
-  local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-  cb:SetSize(22, 22)
-  local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  text:SetPoint("LEFT", cb, "RIGHT", 2, 1)
-  text:SetText(label)
-  cb.label = text
-  cb:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
-  return cb
-end
+local check = W.Check
 
 local function createFilterMenu(parent, anchor)
   local m = CreateFrame("Frame", "GildenHubRecipeFilterMenu", parent, "BackdropTemplate")
@@ -624,7 +594,7 @@ end
 ----------------------------------------------------------------------
 
 -- Zeilen für die aufgeklappte Detailansicht (Überschrift + je Material eine Zeile)
-function Panel.DetailRows(d)
+local function materialRows(d)
   local out = {}
   local _, list = RF.Materials(d.reagents, GH.Items.BagCount)
   if #list == 0 then
@@ -662,7 +632,20 @@ function Panel.DetailRows(d)
   return out
 end
 
+-- Materialzeilen plus (bei vorhandenen Rezepten) die Zeile "» Auftrag anlegen"
+function Panel.DetailRows(d)
+  local out = materialRows(d)
+  if state.mode ~= "missing" and GH.UI.panels.orders and GH.UI.panels.orders.OpenNew then
+    out[#out + 1] = { detail = "order", parent = d, text = L.DETAIL_ORDER }
+  end
+  return out
+end
+
 function Panel.ToggleDetail(d)
+  if d.detail == "order" then
+    GH.UI.panels.orders.OpenNew(d.parent.id)
+    return
+  end
   local id = d.detail and d.parent.id or d.id
   state.expanded = state.expanded ~= id and id or nil
   if d.detail then
@@ -719,7 +702,9 @@ local function fillDetail(row, d)
     c.crafters:SetText(text)
   else
     c.name:SetText("    " .. d.text)
-    if d.detail == "header" then
+    if d.detail == "order" then
+      c.name:SetTextColor(0.4, 0.8, 1)
+    elseif d.detail == "header" then
       c.name:SetTextColor(1, 0.82, 0)
       c.prof:SetText(d.col2 and ("|cffffd100" .. d.col2 .. "|r") or "")
       c.crafters:SetText(d.col3 and ("|cffffd100" .. d.col3 .. "|r") or "")

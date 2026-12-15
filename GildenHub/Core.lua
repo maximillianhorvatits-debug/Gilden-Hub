@@ -240,6 +240,7 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG_SYNC)
   GH.Print(L.HELP_DEBUG_MISSING)
   GH.Print(L.HELP_DEBUG_PRICES)
+  GH.Print(L.HELP_DEBUG_ORDERS)
   GH.Print(L.HELP_SYNC)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
@@ -261,6 +262,8 @@ local commands = {
       GH.Professions.DebugMissing()
     elseif arg == "sync" then
       GH.Net.DebugReport()
+    elseif arg == "orders" then
+      GH.OrderService.DebugReport()
     elseif arg == "ui" then
       GH.UI.Style.DebugReport()
     else
