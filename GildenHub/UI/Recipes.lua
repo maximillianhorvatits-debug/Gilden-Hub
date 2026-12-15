@@ -37,6 +37,26 @@ end
 
 -- Alle Rezepte der Gilde passend zur Suche, angereichert mit Gegenstandsdaten
 -- Fehlende Rezepte: Referenzliste minus Gildenkatalog, gefiltert nach der Suche
+-- Quellen-Kürzel (t v q c d a) in lesbaren Text
+local SOURCE_KINDS = { "t", "v", "q", "c", "d", "a" }
+Panel.SOURCE_KINDS = SOURCE_KINDS
+function Panel.SourceText(source)
+  if not source or source == "" then
+    return L.SOURCE_UNKNOWN
+  end
+  local parts = {}
+  for _, k in ipairs(SOURCE_KINDS) do
+    if source:find(k, 1, true) then
+      parts[#parts + 1] = L["SOURCE_" .. k]
+    end
+  end
+  local text = table.concat(parts, ", ")
+  if source ~= "v" then
+    text = text .. " |cff888888" .. L.SOURCE_UNCONFIRMED .. "|r"
+  end
+  return text
+end
+
 function Panel.MissingRows(query)
   local info = GH.db.recipeInfo or {}
   local reference = GH.Reference.Merge()
@@ -47,7 +67,7 @@ function Panel.MissingRows(query)
     local name = GH.Catalog.RecipeName(m.id, info, nameOf)
     if q == "" or string.lower(name):find(q, 1, true) then
       rows[#rows + 1] = { id = m.id, name = name, prof = m.prof, crafters = {}, missing = true,
-        reqSkill = m.reqSkill, source = m.source }
+        reqSkill = m.reqSkill, source = m.source, refItem = m.item, refReagents = m.reagents }
     end
   end
   return rows
@@ -63,8 +83,8 @@ function Panel.BuildRows()
   end
   for _, row in ipairs(rows) do
     local ri = info[row.id]
-    row.item = ri and ri.item
-    row.reagents = ri and ri.reagents
+    row.item = ri and ri.item or row.refItem
+    row.reagents = ri and ri.reagents or row.refReagents
     row.qty = ri and ri.qty
     if row.item then
       local it = GH.Items.Get(row.item)
@@ -262,7 +282,7 @@ end
 
 local function createFilterMenu(parent, anchor)
   local m = CreateFrame("Frame", "GildenHubRecipeFilterMenu", parent, "BackdropTemplate")
-  m:SetSize(220, 284)
+  m:SetSize(220, 284 + 52 + 22 * 7)
   m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
   m:SetFrameStrata("DIALOG")
   m:SetBackdrop(GH.UI.BACKDROP)
@@ -306,6 +326,41 @@ local function createFilterMenu(parent, anchor)
   end)
   m.materials:SetPoint("TOPLEFT", 10, y)
 
+  -- Nur für „Fehlend“: benötigte Fertigkeit und Quelle
+  y = y - 28
+  local sTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  sTitle:SetPoint("TOPLEFT", 12, y)
+  sTitle:SetText(L.FILTER_SKILL_RANGE)
+  y = y - 20
+  m.minSkill = levelBox(m, function(v)
+    state.filter.minSkill = v
+    Panel.Refresh()
+  end)
+  m.minSkill:SetPoint("TOPLEFT", 16, y)
+  local sdash = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  sdash:SetPoint("LEFT", m.minSkill, "RIGHT", 4, 0)
+  sdash:SetText("-")
+  m.maxSkill = levelBox(m, function(v)
+    state.filter.maxSkill = v
+    Panel.Refresh()
+  end)
+  m.maxSkill:SetPoint("LEFT", sdash, "RIGHT", 8, 0)
+
+  y = y - 28
+  local srcTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  srcTitle:SetPoint("TOPLEFT", 12, y)
+  srcTitle:SetText(L.FILTER_SOURCE)
+  m.sources = {}
+  for _, k in ipairs(RF.SOURCES) do
+    y = y - 22
+    local cb = check(m, L["SOURCE_" .. k], function(v)
+      state.filter.sources[k] = v
+      Panel.Refresh()
+    end)
+    cb:SetPoint("TOPLEFT", 10, y)
+    m.sources[k] = cb
+  end
+
   y = y - 28
   local qTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   qTitle:SetPoint("TOPLEFT", 12, y)
@@ -332,6 +387,7 @@ local function createFilterMenu(parent, anchor)
     state.filter = RF.Defaults()
     state.filter.treeKey = keep.treeKey
     state.filter.sortKey, state.filter.descending = keep.sortKey, keep.descending
+    m:Sync()
     Panel.Refresh()
   end)
 
@@ -341,6 +397,11 @@ local function createFilterMenu(parent, anchor)
     self.maxBox:SetText(f.maxLevel and tostring(f.maxLevel) or "")
     self.usable:SetChecked(f.usableOnly)
     self.materials:SetChecked(f.materialsOnly)
+    self.minSkill:SetText(f.minSkill and tostring(f.minSkill) or "")
+    self.maxSkill:SetText(f.maxSkill and tostring(f.maxSkill) or "")
+    for k, cb in pairs(self.sources) do
+      cb:SetChecked(f.sources[k] ~= false)
+    end
     for q, cb in pairs(self.quality) do
       cb:SetChecked(f.qualities[q] ~= false)
     end
@@ -412,6 +473,10 @@ function Panel.ShowTooltip(row, d)
   end
   if d.missing then
     GameTooltip:AddLine(d.prof .. ": " .. L.NOBODY_CAN, 1, 0.3, 0.3, true)
+    if d.reqSkill then
+      GameTooltip:AddLine(string.format(L.TOOLTIP_REQ_SKILL, d.reqSkill), 1, 1, 1)
+    end
+    GameTooltip:AddLine(L.TOOLTIP_SOURCE .. " " .. Panel.SourceText(d.source), 1, 1, 1, true)
   else
     GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
   end

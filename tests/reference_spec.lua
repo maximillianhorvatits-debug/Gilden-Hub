@@ -41,4 +41,33 @@ describe("Reference", function()
     assert.are.equal(0, #R.Missing(ref, catalog, { profession = "Koch" }))
     assert.are.same({ total = 3, known = 1, missing = 2 }, R.Summary(ref, catalog).Leder)
   end)
+
+  it("liest die mitgelieferte Liste und benennt Berufe wie im Spiel", function()
+    local names = R.ProfessionNames({ ["Pét Nat"] = { professions = { Lederverarbeitung = { skillLine = 165 } } } }, "enUS")
+    assert.are.equal("Lederverarbeitung", names[165]) -- Name aus dem Spiel gewinnt
+    assert.are.equal("Cooking", names[185])
+    local ref = R.FromData({ [165] = { [2149] = { 1, 2302, "ta", { 2318, 2, 2320, 1 } }, [9] = { 0, 0, "", {} } } }, names)
+    local e = ref.Lederverarbeitung[2149]
+    assert.are.same({ { 2318, 2 }, { 2320, 1 } }, e.reagents)
+    assert.are.equal(2302, e.item)
+    assert.are.equal("ta", e.source)
+    assert.is_nil(ref.Lederverarbeitung[9].reqSkill)
+  end)
+
+  it("mitgelieferte Daten sind gültig", function()
+    local GH = {}
+    assert(loadfile("GildenHub/Data/Recipes.lua"))("GildenHub", GH)
+    local n = 0
+    for skillLine, set in pairs(GH.RecipeData.recipes) do
+      assert.is_truthy(R.NAMES[skillLine])
+      for id, r in pairs(set) do
+        n = n + 1
+        assert.is_number(id)
+        assert.is_number(r[1])
+        assert.is_string(r[3])
+        assert.are.equal(0, #r[4] % 2)
+      end
+    end
+    assert.is_true(n > 1000)
+  end)
 end)

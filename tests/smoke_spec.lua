@@ -405,16 +405,32 @@ describe("Addon lädt in Schein-Umgebung", function()
     panel.ToggleDetail(first)
     assert.is_nil(panel.state.expanded)
 
-    -- M5: Umschalter „Fehlend“: ungelernte Forever-Rezepte (letzter Scan lieferte 2001-2004)
+    -- M5: Umschalter „Fehlend“ mit mitgelieferter Referenzliste (Data/Recipes.lua)
     panel.SetMode("missing")
-    assert.are.equal("2 Rezepte kann niemand in der Gilde", ns.UI.frame.status:GetText())
+    local total = 0
+    for _, set in pairs(ns.RecipeData.recipes) do
+      for _ in pairs(set) do total = total + 1 end
+    end
+    -- Bernd kann 2661 und 2662 (Schmiedekunst), die fehlen also nicht
+    assert.are.equal(string.format("%d Rezepte kann niemand in der Gilde", total - 2), ns.UI.frame.status:GetText())
     local missingRows = panel.BuildRows()
     assert.is_true(missingRows[1].missing)
-    assert.are.equal("R2001", missingRows[1].name)
+    assert.is_truthy(missingRows[1].source)
+    -- Quelle und Fertigkeit filtern
+    panel.state.filter.maxSkill = 1
+    panel.Refresh()
+    local low = tonumber(ns.UI.frame.status:GetText():match("^(%d+)"))
+    assert.is_true(low > 0 and low < total - 2)
+    panel.state.filter.maxSkill = nil
+    for _, k in ipairs(ns.RecipeFilter.SOURCES) do panel.state.filter.sources[k] = false end
+    panel.Refresh()
+    assert.are.equal("0 Rezepte kann niemand in der Gilde", ns.UI.frame.status:GetText())
+    panel.state.filter = ns.RecipeFilter.Defaults()
     before = #printed
     slash("debug missing")
     report = table.concat(printed, "\n", before + 1)
-    assert.matches("Alchemie: Fenster 4, Kategorie 0: 0, ohne: 0 %-> Referenz 4, Gilde kann 2, fehlend 2", report)
+    assert.matches("Daten: ProfessionDB", report)
+    assert.matches("Schmiedekunst: Referenz %d+, Gilde kann 2, fehlend", report)
     panel.SetMode("known")
     ns.UI.SelectTab("members")
 

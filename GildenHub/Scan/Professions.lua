@@ -264,60 +264,48 @@ function Professions.CacheRemoteRecipes(profName, ids)
   return added
 end
 
--- Referenzquelle "scan" (Model/Reference.lua): Gesamtlisten aus dem Berufsfenster
+-- Referenzquelle "data" (Model/Reference.lua): mitgelieferte Rezeptliste Data/Recipes.lua
 if GH.Reference then
-  GH.Reference.Register("scan", function()
-    return GH.Reference.FromScans(GH.store.db.recipeRef, GH.store.db.recipeInfo)
+  GH.Reference.Register("data", function()
+    local lang = GH.lang or (type(GetLocale) == "function" and GetLocale()) or "enUS"
+    local names = GH.Reference.ProfessionNames(GH.store.db.chars, lang)
+    return GH.Reference.FromData(GH.RecipeData and GH.RecipeData.recipes, names)
   end)
 end
 
--- /gh debug missing: Referenzliste je Beruf, verworfene Retail-Rezepte, Kategorien
+-- /gh debug missing: Referenzliste je Beruf (Referenz, Gilde kann, fehlend)
 function Professions.DebugMissing()
-  local db = GH.store.db
-  local info = db.recipeInfo or {}
   local reference, counts = GH.Reference.Merge()
   local catalog = GH.store:BuildCatalog()
   GH.Print("== Referenzliste ==")
+  GH.Print("Daten: %s", GH.RecipeData and GH.RecipeData.version or "fehlen")
   for name, n in pairs(counts) do
     GH.Print("Quelle %s: %s Rezepte", name, tostring(n))
   end
   local summary = GH.Reference.Summary(reference, catalog)
   local profs = {}
-  for prof in pairs(db.recipeRef or {}) do profs[#profs + 1] = prof end
-  for prof in pairs(summary) do
-    if not (db.recipeRef or {})[prof] then profs[#profs + 1] = prof end
-  end
+  for prof in pairs(summary) do profs[#profs + 1] = prof end
   table.sort(profs)
   for _, prof in ipairs(profs) do
-    local ids = (db.recipeRef or {})[prof] or {}
-    local cats, zero, none = {}, 0, 0
-    for _, id in ipairs(ids) do
-      local e = info[id]
-      if not e or e.cat == nil then
-        none = none + 1
-      elseif e.cat == 0 then
-        zero = zero + 1
-      else
-        local c = cats[e.cat]
-        if not c then
-          c = { n = 0, sample = e.name }
-          cats[e.cat] = c
+    local s = summary[prof]
+    local own = 0
+    local ids = (GH.store.db.recipeRef or {})[prof]
+    GH.Print("%s: Referenz %d, Gilde kann %d, fehlend %d%s", prof, s.total, s.known, s.missing,
+      ids and string.format(" (Berufsfenster: %d)", #ids) or "")
+    -- Gelerntes, das nicht in der Referenz steht (Hinweis auf Lücken in der Liste)
+    for id in pairs(catalog) do
+      if GH.store:Knows(GH.Professions.OwnName(), id) and not reference[prof][id] then
+        local info = (GH.store.db.recipeInfo or {})[id]
+        if info and info.prof == prof then
+          own = own + 1
+          if own <= 5 then
+            GH.Print("  nicht in Referenz: %d %s", id, tostring(info.name))
+          end
         end
-        c.n = c.n + 1
       end
     end
-    local s = summary[prof] or { total = 0, known = 0, missing = 0 }
-    GH.Print("%s: Fenster %d, Kategorie 0: %d, ohne: %d -> Referenz %d, Gilde kann %d, fehlend %d",
-      prof, #ids, zero, none, s.total, s.known, s.missing)
-    local list = {}
-    for cat, c in pairs(cats) do list[#list + 1] = { cat = cat, n = c.n, sample = c.sample } end
-    table.sort(list, function(a, b) return a.cat < b.cat end)
-    local parts = {}
-    for _, c in ipairs(list) do
-      parts[#parts + 1] = string.format("%d:%d (%s)", c.cat, c.n, tostring(c.sample))
-    end
-    if #parts > 0 then
-      GH.Print("  Kategorien: %s", table.concat(parts, ", "))
+    if own > 5 then
+      GH.Print("  ... insgesamt %d gelernte Rezepte nicht in der Referenz", own)
     end
   end
 end

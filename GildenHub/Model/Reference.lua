@@ -2,10 +2,9 @@
 -- Referenzliste aller Rezepte je Beruf und „fehlende“ Rezepte (SPEC F3). Reine Logik.
 --
 -- Quellen werden registriert und zusammengeführt (Vereinigung):
---   * "scan": Gesamtliste aus dem Berufsfenster (GetAllRecipeIDs, gelernt + ungelernt).
---     Enthält in Forever auch Retail-Rezepte; die haben categoryID 0 bzw. keine Kategorie
---     und werden verworfen. Deckt nur Berufe ab, deren Fenster jemand geöffnet hat.
---   * später weitere (z. B. eine mitgelieferte Datenbank).
+--   * "data": mitgelieferte Liste Data/Recipes.lua (aus LibProfessionDB, MIT).
+--   * FromScans (Gesamtliste aus dem Berufsfenster) ist NICHT registriert: im Spiel geprüft,
+--     sie enthält Hunderte nie eingeführte Rezepte in normalen Kategorien (Leder 592 statt ~300).
 -- Fehlend = Referenz minus Vereinigung aller bekannten Rezepte der Gilde.
 
 local _, GH = ...
@@ -78,6 +77,62 @@ function Reference.Merge()
   return merged, counts
 end
 
+-- Berufsnamen je Skill-Line, falls niemand in der Gilde den Beruf hat (sonst gilt der Name aus dem Spiel)
+Reference.NAMES = {
+  [129] = { deDE = "Erste Hilfe", enUS = "First Aid" },
+  [164] = { deDE = "Schmiedekunst", enUS = "Blacksmithing" },
+  [165] = { deDE = "Lederverarbeitung", enUS = "Leatherworking" },
+  [171] = { deDE = "Alchemie", enUS = "Alchemy" },
+  [182] = { deDE = "Kräuterkunde", enUS = "Herbalism" },
+  [185] = { deDE = "Kochkunst", enUS = "Cooking" },
+  [186] = { deDE = "Bergbau", enUS = "Mining" },
+  [197] = { deDE = "Schneiderei", enUS = "Tailoring" },
+  [202] = { deDE = "Ingenieurskunst", enUS = "Engineering" },
+  [333] = { deDE = "Verzauberkunst", enUS = "Enchanting" },
+  [356] = { deDE = "Angeln", enUS = "Fishing" },
+  [393] = { deDE = "Kürschnerei", enUS = "Skinning" },
+}
+
+-- Name eines Berufs zur Skill-Line: zuerst wie im Spiel gespeichert (chars[*].professions[*].skillLine),
+-- sonst aus NAMES in der Sprache lang (deDE, sonst Englisch).
+function Reference.ProfessionNames(chars, lang)
+  local out = {}
+  for skillLine, n in pairs(Reference.NAMES) do
+    out[skillLine] = (lang == "deDE" and n.deDE) or n.enUS
+  end
+  for _, c in pairs(chars or {}) do
+    for name, p in pairs(c.professions or {}) do
+      if type(p) == "table" and p.skillLine then
+        out[p.skillLine] = name
+      end
+    end
+  end
+  return out
+end
+
+-- Quelle "data" aus Data/Recipes.lua: { [SkillLine] = { [ID] = { Fertigkeit, Gegenstand, Quellen, {Material, Anzahl,...} } } }
+-- Rückgabe im Format von Merge: { [Beruf] = { [ID] = { reqSkill, item, source, reagents = {{id, n}} } } }
+function Reference.FromData(data, names)
+  local out = {}
+  for skillLine, set in pairs(data or {}) do
+    local prof = names[skillLine] or tostring(skillLine)
+    local target = out[prof] or {}
+    out[prof] = target
+    for id, r in pairs(set) do
+      local reagents = {}
+      local list = r[4] or {}
+      for i = 1, #list - 1, 2 do
+        reagents[#reagents + 1] = { list[i], list[i + 1] }
+      end
+      target[id] = {
+        reqSkill = r[1] ~= 0 and r[1] or nil, item = r[2] ~= 0 and r[2] or nil,
+        source = r[3], reagents = reagents, skillLine = skillLine,
+      }
+    end
+  end
+  return out
+end
+
 -- Fehlende Rezepte. reference: { [Beruf] = { [ID] = info } }, catalog: { [ID] = ... } (bekannt)
 -- opts.profession: nur dieser Beruf. Rückgabe: Liste { id, prof, reqSkill, source }, nach ID sortiert
 function Reference.Missing(reference, catalog, opts)
@@ -88,7 +143,8 @@ function Reference.Missing(reference, catalog, opts)
       for id, info in pairs(set) do
         if not (catalog and catalog[id]) then
           local i = type(info) == "table" and info or {}
-          out[#out + 1] = { id = id, prof = prof, reqSkill = i.reqSkill, source = i.source }
+          out[#out + 1] = { id = id, prof = prof, reqSkill = i.reqSkill, source = i.source, item = i.item,
+            reagents = i.reagents }
         end
       end
     end
