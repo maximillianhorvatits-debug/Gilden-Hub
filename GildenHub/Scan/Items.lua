@@ -144,6 +144,11 @@ function Items.OnLogin()
     if GH.UI and GH.UI.activeTab == "recipes" then
       scheduleRefresh()
     end
+    -- offener Auftragsdialog: Materialzeilen neu zählen
+    local orders = GH.UI and GH.UI.panels and GH.UI.panels.orders
+    if orders and orders.OnBagUpdate then
+      orders.OnBagUpdate()
+    end
   end)
   GH.RegisterEvent("ITEM_DATA_LOAD_RESULT", function(_, itemID, success)
     if success and requested[itemID] then

@@ -13,7 +13,7 @@ read_globals = {
   "LibStub", "CreateFrame", "UIParent", "GetLocale", "GetBuildInfo", "print",
   "C_AddOns", "InCombatLockdown", "IsInGuild",
   "C_GuildInfo", "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "GetGuildInfo",
-  "C_Timer", "GetServerTime", "GetTime", "C_ChatInfo", "GetItemCount", "Auctionator", "AucAdvanced", "TSM_API", "GetCoinTextureString", "time", "UnitName", "UnitFullName", "GetRealmName",
+  "C_Timer", "GetServerTime", "GetTime", "C_ChatInfo", "GetItemCount", "Auctionator", "AucAdvanced", "TSM_API", "GetCoinTextureString", "GetCurrentGuildBankTab", "GetNumGuildBankTabs", "GetGuildBankTabInfo", "GetGuildBankItemLink", "GetGuildBankItemInfo", "GetGuildBankMoney", "QueryGuildBankTab", "time", "UnitName", "UnitFullName", "GetRealmName",
   "C_ClassColor", "LOCALIZED_CLASS_NAMES_MALE", "GameTooltip",
   "GetProfessions", "GetProfessionInfo", "C_TradeSkillUI", "date",
   "C_Spell", "TooltipDataProcessor", "Enum", "ItemRefTooltip",

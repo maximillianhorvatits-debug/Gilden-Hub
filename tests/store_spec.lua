@@ -204,3 +204,78 @@ describe("Store:LocalizeProfessions", function()
     assert.are.equal(0, store:LocalizeProfessions({ [164] = "Schmiedekunst" }))
   end)
 end)
+
+describe("Store Wunschliste", function()
+
+  it("Wunsch an/aus erhöht dataRev und reist im Schnappschuss mit", function()
+    local s = Store.New()
+    local me = "Aria Sturmwind"
+    s:EnsureChar(me)
+    assert.is_true(s:ToggleWish(me, 2661))
+    assert.is_true(s:IsWished(me, 2661))
+    assert.equal(1, s:GetChar(me).dataRev)
+    local snap = s:CharSnapshot(me)
+    assert.same({ 2661 }, snap.w)
+    -- beim anderen ankommen
+    local other = Store.New()
+    assert.is_true(other:ApplyRemoteChar(me, snap))
+    assert.same({ me }, other:WishedBy(2661))
+    assert.same({ [2661] = 1 }, other:WishCounts())
+    -- wieder weg: neuer Stand ohne w
+    assert.is_false(s:ToggleWish(me, 2661))
+    snap = s:CharSnapshot(me)
+    assert.is_nil(snap.w)
+    assert.is_true(other:ApplyRemoteChar(me, snap))
+    assert.same({}, other:WishedBy(2661))
+  end)
+
+  it("prüft empfangene Wünsche", function()
+    assert.is_nil((Store.CleanSnapshot({ r = 1, f = {}, w = "x" })))
+    local many = {}
+    for i = 1, Store.SYNC_MAX_WISHES + 1 do many[i] = i end
+    assert.is_nil((Store.CleanSnapshot({ r = 1, f = {}, w = many })))
+    assert.same({ 3, 5 }, Store.CleanSnapshot({ r = 1, f = {}, w = { 5, 3, 3, "y" } }).w)
+  end)
+end)
+
+describe("Store Twinks", function()
+  local function roster(s, names)
+    local entries = {}
+    for i, n in ipairs(names) do entries[i] = { name = n, rankIndex = 4 } end
+    s:UpdateRoster(entries, 0)
+  end
+
+  it("kennt eigene Charaktere des Accounts und teilt sie im Schnappschuss", function()
+    local s = Store.New()
+    roster(s, { "Pét Nat", "Amphé Térriné", "Anna Beispiel" })
+    assert.is_true(s:RegisterOwnChar("Pét Nat"))
+    assert.same({ "Pét Nat" }, s:OwnChars())
+    assert.is_nil(s:CharSnapshot("Pét Nat").a) -- allein: nichts zu teilen
+    assert.is_true(s:RegisterOwnChar("Amphé Térriné"))
+    assert.same({ "Amphé Térriné", "Pét Nat" }, s:OwnChars())
+    assert.equal("Pét Nat", s:MainOf("Amphé Térriné"))
+    local snap = s:CharSnapshot("Amphé Térriné")
+    assert.same({ "Amphé Térriné", "Pét Nat" }, snap.a)
+    assert.equal("Pét Nat", snap.mn)
+    assert.is_false(s:RegisterOwnChar("Pét Nat")) -- nichts geändert
+    assert.is_true(s:SetMain("Amphé Térriné"))
+    assert.equal("Amphé Térriné", s:MainOf("Pét Nat"))
+    assert.is_false(s:SetMain("Anna Beispiel"))
+  end)
+
+  it("fremde Twinks gelten erst, wenn sich beide nennen", function()
+    local s = Store.New()
+    local a = { "Bernd Test", "Bernd Zwei" }
+    s:ApplyRemoteChar("Bernd Test", { r = 1, f = {}, a = a, mn = "Bernd Test" })
+    assert.same({ "Bernd Test" }, s:LinkedChars("Bernd Test"))
+    assert.equal("Bernd Zwei", s:MainOf("Bernd Zwei"))
+    s:ApplyRemoteChar("Bernd Zwei", { r = 1, f = {}, a = a, mn = "Bernd Test" })
+    assert.same({ "Bernd Test", "Bernd Zwei" }, s:LinkedChars("Bernd Zwei"))
+    assert.equal("Bernd Test", s:MainOf("Bernd Zwei"))
+    -- Fremder behauptet, Twink von Bernd zu sein: Bernd nennt ihn nicht
+    s:ApplyRemoteChar("Carla Muster", { r = 1, f = {}, a = { "Carla Muster", "Bernd Test" }, mn = "Bernd Test" })
+    assert.equal("Carla Muster", s:MainOf("Carla Muster"))
+    assert.same({ "Bernd Test", "Bernd Zwei" }, s:LinkedChars("Bernd Test"))
+    assert.is_nil((Store.CleanSnapshot({ r = 1, f = {}, a = "x" })))
+  end)
+end)

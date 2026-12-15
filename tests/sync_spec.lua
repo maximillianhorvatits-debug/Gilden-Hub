@@ -27,7 +27,10 @@ local function newWorld()
     p.store = GH.Store.New(opts.db)
     p.reasm = GH.Protocol.Reassembler.New()
     p.changes = 0
+    p.orders = {}
     p.sync = GH.Sync.New({
+      orders = function() return p.orders end,
+      onOrder = function(order) return GH.Orders.Merge(p.orders, order) end,
       store = p.store,
       me = name,
       version = opts.version or "0.5.0",
@@ -262,5 +265,151 @@ describe("Sync", function()
     f.Alchemy = { s = 1, m = 75, l = 171, r = 9, i = {} }
     anna.sync:Receive("PROF", { o = "Bernd Test", c = "Anna Beispiel", r = rev, f = f })
     assert.are.equal(rev + 1, anna.store:GetChar("Anna Beispiel").dataRev)
+  end)
+
+  describe("Aufträge (M7)", function()
+    local function newOrder(p, requester, crafter, now)
+      return assert(p.GH.Orders.Create({ requester = requester, crafter = crafter, recipeId = 2661, quantity = 1 },
+        p.GH.Orders.MakeId(requester, 1), now))
+    end
+
+    it("Offline-Hersteller bekommt einen neuen Auftrag beim Login nach (nur eine Antwort)", function()
+      local w = newWorld()
+      local anna = w.add("Anna Beispiel", { rand = 0.1 })
+      local bernd = w.add("Bernd Test", { rand = 0.9 })
+      local pet = w.add("Pét Nat")
+      pet.online = false
+      local o = newOrder(anna, "Anna Beispiel", "Pét Nat", 10)
+      anna.orders[o.id] = o
+      anna.sync:SendOrder(o)
+      w.run(20)
+      assert.is_truthy(bernd.orders[o.id])
+      assert.is_nil(pet.orders[o.id])
+      pet.online = true
+      pet.sync:Hello()
+      w.run(100)
+      assert.are.equal("OFFEN", pet.orders[o.id].status)
+      assert.are.equal(1, w.count("OSUM"))
+      assert.are.equal(1, w.count("OREQ"))
+    end)
+
+    it("wer offline war, bekommt auch Neueres von anderen; Neueres von sich verteilt er", function()
+      local w = newWorld()
+      local anna = w.add("Anna Beispiel")
+      local pet = w.add("Pét Nat")
+      local o = newOrder(anna, "Anna Beispiel", "Pét Nat", 10)
+      anna.orders[o.id] = o
+      anna.sync:SendOrder(o)
+      w.run(20)
+      -- Pét nimmt an, während Anna offline ist
+      anna.online = false
+      local accepted = assert(pet.GH.Orders.Transition(pet.orders[o.id], "ANGENOMMEN", { actor = "Pét Nat", now = 30 }))
+      pet.orders[o.id] = accepted
+      pet.sync:SendOrder(accepted)
+      w.run(40)
+      assert.are.equal("OFFEN", anna.orders[o.id].status)
+      anna.online = true
+      anna.sync:Hello()
+      w.run(100)
+      assert.are.equal("ANGENOMMEN", anna.orders[o.id].status)
+      assert.are.equal(2, anna.orders[o.id].rev)
+    end)
+
+    it("gleicher Stand: keine Auftragsnachrichten; Fälschung per Weiterleitung wird abgelehnt", function()
+      local w = newWorld()
+      local anna = w.add("Anna Beispiel")
+      local pet = w.add("Pét Nat")
+      local o = newOrder(anna, "Anna Beispiel", "Pét Nat", 10)
+      anna.orders[o.id] = o
+      anna.sync:SendOrder(o)
+      w.run(20)
+      pet.sync:Hello()
+      w.run(60)
+      assert.are.equal(0, w.count("OSUM"))
+      -- Carla ist nicht beteiligt: weitergeleiteter Stand mit ihr als Bearbeiterin zählt nicht
+      local forged = assert(anna.GH.Orders.Transition(o, "ABGEBROCHEN", { actor = "Anna Beispiel", now = 50 }))
+      forged.updatedBy = "Carla Muster"
+      anna.sync:Send("ORDER", { o = "Carla Muster", d = forged, x = 1 })
+      w.run(80)
+      assert.are.equal("OFFEN", pet.orders[o.id].status)
+    end)
+
+    it("Prüfsumme hängt nicht von der Reihenfolge ab, alte abgeschlossene Aufträge fallen heraus", function()
+      local GH = helper.load()
+      assert(loadfile("GildenHub/Model/Sync.lua"))("GildenHub", GH)
+      local S = GH.Sync
+      local orders = {
+        ["A#1"] = { rev = 2, status = "OFFEN", updatedAt = 0 },
+        ["A#2"] = { rev = 5, status = "UEBERGEBEN", updatedAt = 0 },
+      }
+      local now = S.ORDER_WINDOW + 10
+      assert.are.same({ ["A#1"] = 2 }, S.OrderDigest(orders, now))
+      assert.are.same({ ["A#1"] = 2, ["A#2"] = 5 }, S.OrderDigest(orders, 100))
+      assert.are.equal(S.DigestHash({ a = 1, b = 2 }), S.DigestHash({ b = 2, a = 1 }))
+      assert.are_not.equal(S.DigestHash({ a = 1 }), S.DigestHash({ a = 2 }))
+    end)
+  end)
+
+  it("Termine und Anmeldungen werden über dieselben Stände nachgeholt", function()
+    local w = newWorld()
+    local function addEvents(p)
+      assert(loadfile("GildenHub/Model/Events.lua"))("GildenHub", p.GH)
+      local E = p.GH.Events
+      p.events, p.signups = {}, {}
+      p.sync:AddRecordKind("E", {
+        msg = "EVENT",
+        digest = function(t) return (E.Digest(p.events, nil, t)) end,
+        rev = function(id) return p.events[id] and p.events[id].rev end,
+        payload = function(id) local ev = p.events[id] if ev then return { d = ev }, ev.updatedBy end end,
+        apply = function(body, from, relay)
+          if not relay and body.d.updatedBy ~= from then return nil end
+          return E.Merge(p.events, body.d), body.d.id, body.d.rev
+        end,
+      })
+      p.sync:AddRecordKind("S", {
+        msg = "SIGNUP",
+        digest = function(t) local _, sus = E.Digest(p.events, p.signups, t) return sus end,
+        rev = function(key)
+          local id, n = key:match("^(.-)|(.+)$")
+          return p.signups[id] and p.signups[id][n] and p.signups[id][n].rev
+        end,
+        payload = function(key)
+          local id, n = key:match("^(.-)|(.+)$")
+          local r = p.signups[id] and p.signups[id][n]
+          if r then return { e = id, c = n, s = r.s, r = r.r, v = r.rev, t = r.at }, n end
+        end,
+        apply = function(body, from, relay)
+          if not relay and body.c ~= from then return nil end
+          return E.MergeSignup(p.signups, body.e, body.c, { s = body.s, r = body.r, rev = body.v, at = body.t }),
+            body.e .. "|" .. body.c, body.v
+        end,
+      })
+    end
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat")
+    addEvents(anna)
+    addEvents(pet)
+    pet.online = false
+    local ev = assert(anna.GH.Events.Create({ creator = "Anna Beispiel", title = "MC", at = 5000 }, "Anna Beispiel#1", 1))
+    anna.events[ev.id] = ev
+    anna.sync:SendRecord("E", ev.id)
+    anna.GH.Events.SetSignup(anna.signups, ev.id, "Anna Beispiel", "yes", "tank", 2)
+    anna.sync:SendRecord("S", ev.id .. "|Anna Beispiel")
+    w.run(10)
+    assert.is_nil(pet.events[ev.id])
+    pet.online = true
+    pet.sync:Hello()
+    w.run(100)
+    assert.equal("MC", pet.events[ev.id].title)
+    assert.equal("tank", pet.signups[ev.id]["Anna Beispiel"].r)
+    -- Pét meldet sich an, während Anna offline ist; Anna holt es nach
+    anna.online = false
+    pet.GH.Events.SetSignup(pet.signups, ev.id, "Pét Nat", "maybe", "heal", 3)
+    pet.sync:SendRecord("S", ev.id .. "|Pét Nat")
+    w.run(110)
+    anna.online = true
+    anna.sync:Hello()
+    w.run(200)
+    assert.equal("maybe", anna.signups[ev.id]["Pét Nat"].s)
   end)
 end)

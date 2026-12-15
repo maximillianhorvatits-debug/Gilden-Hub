@@ -130,6 +130,16 @@ local function onLogin()
   if GH.Net and GH.Net.OnLogin then
     GH.Net.OnLogin()
   end
+  -- weitere Datensatz-Arten im Sync (nach Net.OnLogin, vor dem ersten HELLO)
+  if GH.EventService and GH.EventService.OnLogin then
+    GH.EventService.OnLogin()
+  end
+  if GH.BankService and GH.BankService.OnLogin then
+    GH.BankService.OnLogin()
+  end
+  if GH.OrderService and GH.OrderService.OnLogin then
+    GH.OrderService.OnLogin()
+  end
   if GH.Items and GH.Items.OnLogin then
     GH.Items.OnLogin()
   end
@@ -229,6 +239,25 @@ end
 -- Slash-Befehle
 ----------------------------------------------------------------------
 
+-- /gh debug alts: eigene Charaktere und verknüpfte Twinks anderer
+function GH.DebugAlts()
+  local acc = GH.db.account
+  local own = {}
+  for name in pairs(acc.chars) do own[#own + 1] = name end
+  table.sort(own)
+  GH.Print(L.ALTS_DEBUG_HEADER)
+  GH.Print("Account: %s, Haupt: %s, in der Gilde geteilt: %s", table.concat(own, ", "), tostring(acc.main),
+    table.concat(GH.store:OwnChars(), ", "))
+  local seen = {}
+  for name, c in pairs(GH.db.chars) do
+    if c.alts and not seen[name] then
+      local group = GH.store:LinkedChars(name)
+      for _, n in ipairs(group) do seen[n] = true end
+      GH.Print("%s: %s", GH.store:MainOf(name), table.concat(group, ", "))
+    end
+  end
+end
+
 local function printHelp()
   GH.Print(L.HELP_HEADER)
   GH.Print(L.HELP_TOGGLE)
@@ -240,7 +269,12 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG_SYNC)
   GH.Print(L.HELP_DEBUG_MISSING)
   GH.Print(L.HELP_DEBUG_PRICES)
+  GH.Print(L.HELP_DEBUG_ORDERS)
   GH.Print(L.HELP_SYNC)
+  GH.Print(L.HELP_NOTICE)
+  GH.Print(L.HELP_MAIN)
+  GH.Print(L.HELP_DEBUG_EVENTS)
+  GH.Print(L.HELP_DEBUG_BANK)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -261,6 +295,14 @@ local commands = {
       GH.Professions.DebugMissing()
     elseif arg == "sync" then
       GH.Net.DebugReport()
+    elseif arg == "orders" then
+      GH.OrderService.DebugReport()
+    elseif arg == "events" then
+      GH.EventService.DebugReport()
+    elseif arg == "bank" then
+      GH.BankService.DebugReport()
+    elseif arg == "alts" then
+      GH.DebugAlts()
     elseif arg == "ui" then
       GH.UI.Style.DebugReport()
     else
@@ -273,6 +315,19 @@ local commands = {
     GH.Print(GH.Net.HelloNow() and L.SYNC_HELLO_SENT or L.SYNC_UNAVAILABLE)
   end,
   reset = function() GH.UI.ResetPosition() end,
+  main = function()
+    local me = GH.Professions.OwnName()
+    if me and GH.store:SetMain(me) then
+      GH.Print(L.MAIN_SET, GH.NormalizeName(me))
+      if GH.Net and GH.Net.OwnDataChanged then GH.Net.OwnDataChanged() end
+      GH.UI.Refresh()
+    else
+      GH.Print(L.MAIN_UNKNOWN)
+    end
+  end,
+  notice = function()
+    GH.Print(GH.OrderService.ToggleNotice() and L.NOTICE_ON or L.NOTICE_OFF)
+  end,
 }
 
 function GH.HandleSlash(msg)

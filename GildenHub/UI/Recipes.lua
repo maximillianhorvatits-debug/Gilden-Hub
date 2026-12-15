@@ -82,20 +82,39 @@ function Panel.BuildRows()
     rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
   end
   for _, row in ipairs(rows) do
-    local ri = info[row.id]
-    row.item = ri and ri.item or row.refItem
-    row.reagents = ri and ri.reagents or row.refReagents
-    row.qty = ri and ri.qty
-    if row.item then
-      local it = GH.Items.Get(row.item)
-      row.quality, row.ilvl, row.reqLevel = it.quality, it.ilvl, it.reqLevel
-      row.classID, row.icon, row.link = it.classID, it.icon, it.link
-      row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
-      row.canUse = GH.Items.CanUse(row.item)
-    end
-    row.hasMaterials = RF.Materials(row.reagents, GH.Items.BagCount)
+    Panel.Enrich(row)
   end
   return rows
+end
+
+-- Ergänzt eine Rezeptzeile { id, name, prof, crafters } um Gegenstand, Materialien und Item-Daten.
+-- Wird auch vom Auftragsdialog genutzt (gleicher Tooltip, gleiche Materialanzeige).
+function Panel.Enrich(row)
+  local ri = (GH.db.recipeInfo or {})[row.id]
+  row.item = ri and ri.item or row.refItem
+  row.reagents = ri and ri.reagents or row.refReagents
+  row.qty = ri and ri.qty
+  if row.item then
+    local it = GH.Items.Get(row.item)
+    row.quality, row.ilvl, row.reqLevel = it.quality, it.ilvl, it.reqLevel
+    row.classID, row.icon, row.link = it.classID, it.icon, it.link
+    row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
+    row.canUse = GH.Items.CanUse(row.item)
+  end
+  row.hasMaterials = RF.Materials(row.reagents, GH.Items.BagCount)
+  return row
+end
+
+-- Vollständige Zeile für ein Rezept, das jemand in der Gilde kann (nil, wenn niemand)
+function Panel.RecipeData(recipeId)
+  local e = recipeId and GH.Catalog.Build(GH.store)[recipeId]
+  if not e then
+    return nil
+  end
+  return Panel.Enrich({
+    id = recipeId, prof = e.prof, crafters = e.crafters,
+    name = GH.Catalog.RecipeName(recipeId, GH.db.recipeInfo or {}, nameOf),
+  })
 end
 
 ----------------------------------------------------------------------
@@ -114,28 +133,7 @@ local function treeNames()
 end
 
 local function navButton(parent)
-  local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
-  b:SetSize(NAV_WIDTH, NAV_HEIGHT - 1)
-  b.normal = b:CreateTexture(nil, "BACKGROUND")
-  b.normal:SetAllPoints()
-  b.select = b:CreateTexture(nil, "ARTWORK")
-  b.select:SetAllPoints()
-  b.select:Hide()
-  local hl = b:CreateTexture(nil, "HIGHLIGHT")
-  hl:SetAllPoints()
-  if not GH.UI.Style.SetAtlas(hl, GH.UI.Style.NAV_ATLAS.highlight) then
-    hl:SetColorTexture(1, 0.82, 0, 0.15)
-  end
-  if not GH.UI.Style.SetAtlas(b.select, GH.UI.Style.NAV_ATLAS.select) then
-    b.select:SetColorTexture(1, 0.82, 0, 0.25)
-  end
-  b:SetNormalFontObject("GameFontNormalSmall")
-  b:SetHighlightFontObject("GameFontHighlightSmall")
-  b:SetText(" ")
-  local fs = b:GetFontString()
-  fs:SetJustifyH("LEFT")
-  fs:SetWordWrap(false)
-  return b
+  return W.NavButton(parent, NAV_WIDTH, NAV_HEIGHT - 1)
 end
 
 local function itemTreeLabel(node)
@@ -269,16 +267,7 @@ local function levelBox(parent, onChange)
   return box
 end
 
-local function check(parent, label, onClick)
-  local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
-  cb:SetSize(22, 22)
-  local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  text:SetPoint("LEFT", cb, "RIGHT", 2, 1)
-  text:SetText(label)
-  cb.label = text
-  cb:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
-  return cb
-end
+local check = W.Check
 
 local function createFilterMenu(parent, anchor)
   local m = CreateFrame("Frame", "GildenHubRecipeFilterMenu", parent, "BackdropTemplate")
@@ -496,11 +485,30 @@ function Panel.ShowTooltip(row, d)
       GameTooltip:AddLine(string.format(L.TOOLTIP_REQ_SKILL, d.reqSkill), 1, 1, 1)
     end
     GameTooltip:AddLine(L.TOOLTIP_SOURCE .. " " .. Panel.SourceText(d.source), 1, 1, 1, true)
+    local me = GH.OrderService and GH.OrderService.Me()
+    if me then
+      local wished = me and GH.store:IsWished(me, d.id)
+      GameTooltip:AddLine(wished and L.TOOLTIP_UNWISH_HINT or L.TOOLTIP_WISH_HINT, 0.5, 0.8, 1)
+    end
   else
     GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+    if not d.noOrderHint then
+      GameTooltip:AddLine(L.TOOLTIP_ORDER_HINT, 0.5, 0.8, 1)
+    end
+  end
+  local wishedBy = GH.store:WishedBy(d.id)
+  if #wishedBy > 0 then
+    GameTooltip:AddLine(L.TOOLTIP_WISHED_BY .. " " .. W.NameList(wishedBy, GH.db.chars, 6), 0.4, 0.8, 1, true)
   end
   GameTooltip:Show()
   showCompare()
+end
+
+-- Gegenstück zu ShowTooltip für fremde Knöpfe (Auftragsdialog)
+function Panel.HideTooltip()
+  hovered = nil
+  hideCompare()
+  GameTooltip:Hide()
 end
 
 ----------------------------------------------------------------------
@@ -601,7 +609,18 @@ function Panel.Create(parent)
       Panel.Refresh()
     end,
     onEnter = Panel.ShowTooltip,
-    onClick = function(_, d)
+    rightClick = true,
+    onClick = function(_, d, button)
+      -- Rechtsklick auf ein Rezept, das jemand kann: direkt einen Auftrag anlegen
+      if button == "RightButton" then
+        if not d.detail and not d.missing then
+          Panel.HideTooltip()
+          GH.UI.panels.orders.OpenNew(d.id)
+        elseif d.missing then
+          Panel.ToggleWish(d.id)
+        end
+        return
+      end
       Panel.ToggleDetail(d)
     end,
     onLeave = function()
@@ -624,7 +643,7 @@ end
 ----------------------------------------------------------------------
 
 -- Zeilen für die aufgeklappte Detailansicht (Überschrift + je Material eine Zeile)
-function Panel.DetailRows(d)
+local function materialRows(d)
   local out = {}
   local _, list = RF.Materials(d.reagents, GH.Items.BagCount)
   if #list == 0 then
@@ -662,7 +681,20 @@ function Panel.DetailRows(d)
   return out
 end
 
+-- Materialzeilen plus (bei vorhandenen Rezepten) die Zeile "» Auftrag anlegen"
+function Panel.DetailRows(d)
+  local out = materialRows(d)
+  if state.mode ~= "missing" and GH.UI.panels.orders and GH.UI.panels.orders.OpenNew then
+    out[#out + 1] = { detail = "order", parent = d, text = L.DETAIL_ORDER }
+  end
+  return out
+end
+
 function Panel.ToggleDetail(d)
+  if d.detail == "order" then
+    GH.UI.panels.orders.OpenNew(d.parent.id)
+    return
+  end
   local id = d.detail and d.parent.id or d.id
   state.expanded = state.expanded ~= id and id or nil
   if d.detail then
@@ -719,7 +751,9 @@ local function fillDetail(row, d)
     c.crafters:SetText(text)
   else
     c.name:SetText("    " .. d.text)
-    if d.detail == "header" then
+    if d.detail == "order" then
+      c.name:SetTextColor(0.4, 0.8, 1)
+    elseif d.detail == "header" then
       c.name:SetTextColor(1, 0.82, 0)
       c.prof:SetText(d.col2 and ("|cffffd100" .. d.col2 .. "|r") or "")
       c.crafters:SetText(d.col3 and ("|cffffd100" .. d.col3 .. "|r") or "")
@@ -751,10 +785,36 @@ local function fill(row, d)
   c.ilvl:SetText(d.ilvl and d.ilvl > 0 and tostring(d.ilvl) or "")
   c.prof:SetText(d.prof)
   if d.missing then
-    c.crafters:SetText("|cff888888" .. L.NOBODY_CAN .. "|r")
+    -- Wunschliste: wer sucht das Rezept?
+    local wished = GH.store:WishedBy(d.id)
+    if #wished > 0 then
+      c.crafters:SetText("|cff66ccff" .. string.format(L.WISHED_COUNT, #wished) .. "|r")
+    else
+      c.crafters:SetText("|cff888888" .. L.NOBODY_CAN .. "|r")
+    end
   else
     c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
   end
+end
+
+-- Fehlendes Rezept auf die eigene Wunschliste setzen oder herunternehmen; geht per Sync an die Gilde
+function Panel.ToggleWish(recipeId)
+  local me = GH.OrderService.Me()
+  if not me then
+    return nil
+  end
+  local now = GH.store:ToggleWish(me, recipeId)
+  if now ~= nil then
+    GH.Print(now and L.WISH_ADDED or L.WISH_REMOVED, GH.Catalog.RecipeName(recipeId, GH.db.recipeInfo or {}, nameOf))
+    if GH.Net and GH.Net.OwnDataChanged then
+      GH.Net.OwnDataChanged()
+    end
+  end
+  if GH.Tooltip and GH.Tooltip.Invalidate then
+    GH.Tooltip.Invalidate()
+  end
+  Panel.Refresh()
+  return now
 end
 
 function Panel.SetMode(mode)

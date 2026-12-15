@@ -68,6 +68,22 @@ function RecipeFilter.Materials(reagents, count)
   return all, list
 end
 
+-- Wie oft muss das Rezept laufen, um `quantity` Stück zu bekommen? (Ertrag je Herstellung = yield)
+function RecipeFilter.Crafts(quantity, yield)
+  quantity = math.max(1, math.floor(tonumber(quantity) or 1))
+  yield = math.max(1, math.floor(tonumber(yield) or 1))
+  return math.ceil(quantity / yield)
+end
+
+-- Materialliste für `crafts` Herstellungen: { {itemID, Anzahl * crafts}, ... }
+function RecipeFilter.Scale(reagents, crafts)
+  local out = {}
+  for i, r in ipairs(type(reagents) == "table" and reagents or {}) do
+    out[i] = { r[1], (tonumber(r[2]) or 0) * (crafts or 1) }
+  end
+  return out
+end
+
 -- Text aus einem Zahlenfeld in eine Zahl oder nil umwandeln
 function RecipeFilter.ParseLevel(text)
   local n = tonumber(text)

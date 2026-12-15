@@ -101,6 +101,11 @@ function Roster.Scan()
   db.guild.updatedAt = now()
   local _, online = GetNumGuildMembers()
   Roster.lastScan = { time = now(), total = info.total, online = online, stored = #entries }
+  -- Twinks: eigenen Charakter merken; ändert sich die Liste, die eigenen Daten neu verteilen
+  local me = GH.Professions and GH.Professions.OwnName()
+  if me and GH.store:GetChar(me) and GH.store:RegisterOwnChar(me) and GH.Net and GH.Net.OwnDataChanged then
+    GH.Net.OwnDataChanged()
+  end
   if GH.UI and GH.UI.Refresh then
     GH.UI.Refresh()
   end

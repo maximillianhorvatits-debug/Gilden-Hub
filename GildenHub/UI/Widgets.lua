@@ -118,8 +118,11 @@ function Widgets.CreateTable(parent, columns, opts)
       end)
     end
     if opts.onClick then
-      row:SetScript("OnClick", function(self)
-        if self.data then opts.onClick(self, self.data) end
+      if opts.rightClick then
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+      end
+      row:SetScript("OnClick", function(self, button)
+        if self.data then opts.onClick(self, self.data, button) end
       end)
     end
     t.rows[i] = row
@@ -238,3 +241,41 @@ function Widgets.NameList(names, chars, max)
   end
   return table.concat(parts, ", ")
 end
+-- Knopf der Auktionshaus-Navigation (Atlas-Grafiken, sonst Farbflächen)
+function Widgets.NavButton(parent, width, height)
+  local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
+  b:SetSize(width, height)
+  b.normal = b:CreateTexture(nil, "BACKGROUND")
+  b.normal:SetAllPoints()
+  b.select = b:CreateTexture(nil, "ARTWORK")
+  b.select:SetAllPoints()
+  b.select:Hide()
+  local hl = b:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  if not GH.UI.Style.SetAtlas(hl, GH.UI.Style.NAV_ATLAS.highlight) then
+    hl:SetColorTexture(1, 0.82, 0, 0.15)
+  end
+  if not GH.UI.Style.SetAtlas(b.select, GH.UI.Style.NAV_ATLAS.select) then
+    b.select:SetColorTexture(1, 0.82, 0, 0.25)
+  end
+  b:SetNormalFontObject("GameFontNormalSmall")
+  b:SetHighlightFontObject("GameFontHighlightSmall")
+  b:SetText(" ")
+  local fs = b:GetFontString()
+  fs:SetJustifyH("LEFT")
+  fs:SetWordWrap(false)
+  return b
+end
+
+-- Häkchen mit Beschriftung; onClick(checked)
+function Widgets.Check(parent, label, onClick)
+  local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+  cb:SetSize(22, 22)
+  local text = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  text:SetPoint("LEFT", cb, "RIGHT", 2, 1)
+  text:SetText(label)
+  cb.label = text
+  cb:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
+  return cb
+end
+
