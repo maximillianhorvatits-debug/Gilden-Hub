@@ -1,0 +1,329 @@
+-- GildenHub – Scan/Professions.lua
+-- Scannt die eigenen Berufe (beim Login) und Rezepte (bei offenem Berufsfenster)
+-- und schreibt sie über GH.store ins Model. APIs geprüft auf warcraft.wiki.gg:
+--   GetProfessions()          -> prof1, prof2, archaeology, fishing, cooking (Spell-Tab-Indizes oder nil)
+--   GetProfessionInfo(i)      -> name, icon, skillLevel, maxSkillLevel, numAbilities, spelloffset,
+--                                skillLine, skillModifier, specializationIndex, specializationOffset, skillLineName
+--   C_TradeSkillUI.IsTradeSkillReady()      true, wenn das Berufsfenster offen und geladen ist
+--   C_TradeSkillUI.GetBaseProfessionInfo()  { professionID, professionName, skillLevel, maxSkillLevel, ... }
+--   C_TradeSkillUI.GetAllRecipeIDs()        gelernte UND ungelernte Rezepte des offenen Berufs
+--   C_TradeSkillUI.GetRecipeInfo(id)        { recipeID, name, learned, categoryID, ... }
+--   C_TradeSkillUI.IsTradeSkillLinked/IsTradeSkillGuild/IsNPCCrafting: fremdes Fenster, nicht speichern
+-- Alles in Forever seit 1.60.1 vorhanden, außer IsTradeSkillLinked/Guild (im Wiki ohne Forever-Angabe,
+-- deshalb per Feature-Detection).
+
+local _, GH = ...
+local L = GH.L
+
+local Professions = {}
+GH.Professions = Professions
+
+local RETRY_DELAY = 2
+local MAX_RETRIES = 3
+
+Professions.log = {} -- letzte Ereignisse für /gh debug prof
+Professions.lastRecipeScan = nil
+
+local function now()
+  return type(GetServerTime) == "function" and GetServerTime() or time()
+end
+
+local function log(fmt, ...)
+  local entry = string.format("%s " .. fmt, date and date("%H:%M:%S") or tostring(now()), ...)
+  table.insert(Professions.log, entry)
+  if #Professions.log > 15 then
+    table.remove(Professions.log, 1)
+  end
+end
+
+local function tsui(name)
+  return C_TradeSkillUI and type(C_TradeSkillUI[name]) == "function" and C_TradeSkillUI[name] or nil
+end
+
+local function tsuiCall(name, ...)
+  local fn = tsui(name)
+  if fn then
+    return fn(...)
+  end
+  return nil
+end
+
+-- Voller eigener Name. In Forever liefert UnitFullName("player") den Nachnamen im Realm-Feld
+-- (im Spiel geprüft: "Pét", "Nat"), die Gildenliste "Pét Nat". GetRealmName() ist leer.
+function Professions.OwnName()
+  local first, second
+  if type(UnitFullName) == "function" then
+    first, second = UnitFullName("player")
+  end
+  if not first and type(UnitName) == "function" then
+    first = UnitName("player")
+  end
+  if not first then
+    return nil
+  end
+  local realm = type(GetRealmName) == "function" and GetRealmName() or ""
+  local full = first
+  if second and second ~= "" and second ~= realm then
+    full = first .. " " .. second
+  end
+  return GH.NormalizeName(full)
+end
+
+----------------------------------------------------------------------
+-- Berufe + Skill (geht jederzeit, ohne offenes Fenster)
+----------------------------------------------------------------------
+
+function Professions.ReadSkills()
+  local out = {}
+  if type(GetProfessions) ~= "function" or type(GetProfessionInfo) ~= "function" then
+    return out
+  end
+  local indices = { GetProfessions() }
+  for slot = 1, 5 do
+    local idx = indices[slot]
+    if idx then
+      local name, _, skill, max, _, _, skillLine = GetProfessionInfo(idx)
+      if name and name ~= "" then
+        out[#out + 1] = { name = name, skill = skill, max = max, skillLine = skillLine, slot = slot }
+      end
+    end
+  end
+  return out
+end
+
+function Professions.ScanSkills()
+  local me = Professions.OwnName()
+  if not (me and GH.store) then
+    return
+  end
+  local c = GH.store:EnsureChar(me)
+  c.hasAddon = true
+  c.addonVersion = GH.version
+  local changed = 0
+  for _, p in ipairs(Professions.ReadSkills()) do
+    if GH.store:SetOwnProfession(me, p.name, { skill = p.skill, max = p.max, skillLine = p.skillLine }) then
+      changed = changed + 1
+    end
+  end
+  log("Skills gescannt, %d geändert", changed)
+end
+
+----------------------------------------------------------------------
+-- Rezepte (nur bei offenem, eigenem Berufsfenster)
+----------------------------------------------------------------------
+
+-- Liefert nil + Grund, wenn das Fenster nicht gescannt werden darf.
+function Professions.WindowState()
+  if not tsui("GetAllRecipeIDs") then
+    return nil, "no-api"
+  end
+  if tsui("IsTradeSkillReady") and not C_TradeSkillUI.IsTradeSkillReady() then
+    return nil, "not-ready"
+  end
+  if tsuiCall("IsTradeSkillLinked") then
+    return nil, "linked"
+  end
+  if tsuiCall("IsTradeSkillGuild") then
+    return nil, "guild"
+  end
+  if tsuiCall("IsNPCCrafting") then
+    return nil, "npc"
+  end
+  local base = tsuiCall("GetBaseProfessionInfo")
+  if type(base) ~= "table" or not base.professionName or base.professionName == "" then
+    return nil, "no-profession"
+  end
+  return base
+end
+
+-- Liest die Rezepte des offenen Fensters: learned (IDs), all (IDs), base (Infotabelle)
+function Professions.ReadRecipes()
+  local base, reason = Professions.WindowState()
+  if not base then
+    return nil, reason
+  end
+  local learned, all = {}, {}
+  for _, id in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
+    all[#all + 1] = id
+    local info = tsuiCall("GetRecipeInfo", id)
+    if type(info) == "table" and info.learned then
+      learned[#learned + 1] = id
+    end
+  end
+  return { base = base, learned = learned, all = all }
+end
+
+-- Falls der Beruf schon unter anderem Namen mit derselben skillLine gespeichert ist
+-- (GetProfessionInfo und GetBaseProfessionInfo könnten verschieden benennen), diesen Namen nehmen.
+function Professions.ResolveName(me, name, skillLine)
+  local c = skillLine and GH.store:GetChar(me)
+  if c then
+    for stored, p in pairs(c.professions or {}) do
+      if p.skillLine == skillLine then
+        return stored
+      end
+    end
+  end
+  return name
+end
+
+local retries = 0
+
+function Professions.ScanRecipes()
+  local me = Professions.OwnName()
+  if not (me and GH.store) then
+    return
+  end
+  local data, reason = Professions.ReadRecipes()
+  if not data then
+    log("Rezept-Scan übersprungen: %s", reason)
+    return
+  end
+  local name = Professions.ResolveName(me, data.base.professionName, data.base.professionID)
+  if #data.all == 0 then
+    log("%s: noch keine Rezepte geladen", name)
+    return
+  end
+
+  -- Gesamtliste (gelernt + ungelernt) als Grundlage für "fehlend" (M5) merken
+  local db = GH.store.db
+  db.recipeRef = db.recipeRef or {}
+  db.recipeRef[name] = GH.Store.CleanIds(data.all)
+
+  local changed, why = GH.store:SetOwnProfession(me, name, {
+    skill = data.base.skillLevel,
+    max = data.base.maxSkillLevel,
+    skillLine = data.base.professionID,
+    recipes = data.learned,
+  })
+  Professions.lastRecipeScan = {
+    time = now(), profession = name, learned = #data.learned, total = #data.all, result = why or (changed and "saved" or "unchanged"),
+  }
+  log("%s: %d von %d gelernt -> %s", name, #data.learned, #data.all, Professions.lastRecipeScan.result)
+
+  if why == "partial" then
+    if retries < MAX_RETRIES and C_Timer and type(C_Timer.After) == "function" then
+      retries = retries + 1
+      C_Timer.After(RETRY_DELAY, Professions.ScanRecipes)
+    end
+    return
+  end
+  retries = 0
+  if changed then
+    GH.Print(L.RECIPES_SCANNED, name, #data.learned, #data.all)
+    if GH.UI and GH.UI.Refresh then
+      GH.UI.Refresh()
+    end
+  end
+end
+
+----------------------------------------------------------------------
+-- Events
+----------------------------------------------------------------------
+
+local scanPending = false
+local function scheduleRecipeScan(event)
+  log("Event %s", event)
+  if scanPending then
+    return
+  end
+  scanPending = true
+  local run = function()
+    scanPending = false
+    Professions.ScanRecipes()
+  end
+  if C_Timer and type(C_Timer.After) == "function" then
+    C_Timer.After(0.5, run)
+  else
+    run()
+  end
+end
+
+function Professions.OnLogin()
+  Professions.ScanSkills()
+  GH.RegisterEvent("SKILL_LINES_CHANGED", function() Professions.ScanSkills() end)
+  for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
+    GH.RegisterEvent(ev, scheduleRecipeScan)
+  end
+  GH.RegisterEvent("TRADE_SKILL_CLOSE", function(event) log("Event %s", event) end)
+end
+
+----------------------------------------------------------------------
+-- /gh debug prof
+----------------------------------------------------------------------
+
+local function fmtValues(...)
+  local parts = {}
+  for i = 1, select("#", ...) do
+    parts[i] = tostring((select(i, ...)))
+  end
+  return table.concat(parts, ", ")
+end
+
+function Professions.DebugReport()
+  GH.Print("== Berufe ==")
+  local first, second
+  if type(UnitFullName) == "function" then
+    first, second = UnitFullName("player")
+  end
+  GH.Print("Eigener Name: %s (UnitFullName: %s / %s)", tostring(Professions.OwnName()), tostring(first), tostring(second))
+
+  if type(GetProfessions) == "function" then
+    GH.Print("GetProfessions: %s", fmtValues(GetProfessions()))
+    local indices = { GetProfessions() }
+    for slot = 1, 5 do
+      if indices[slot] then
+        GH.Print("  [%d] GetProfessionInfo(%s): %s", slot, tostring(indices[slot]), fmtValues(GetProfessionInfo(indices[slot])))
+      end
+    end
+  end
+
+  GH.Print("Fenster: Ready %s, Linked %s, Guild %s, NPC %s",
+    tostring(tsuiCall("IsTradeSkillReady")), tostring(tsuiCall("IsTradeSkillLinked")),
+    tostring(tsuiCall("IsTradeSkillGuild")), tostring(tsuiCall("IsNPCCrafting")))
+  local base = tsuiCall("GetBaseProfessionInfo")
+  if type(base) == "table" then
+    GH.Print("GetBaseProfessionInfo: id %s, Name %s, Skill %s/%s, primär %s, Eltern %s/%s",
+      tostring(base.professionID), tostring(base.professionName), tostring(base.skillLevel),
+      tostring(base.maxSkillLevel), tostring(base.isPrimaryProfession),
+      tostring(base.parentProfessionID), tostring(base.parentProfessionName))
+  end
+  local child = tsuiCall("GetChildProfessionInfo")
+  if type(child) == "table" then
+    GH.Print("GetChildProfessionInfo: id %s, Name %s, Skill %s/%s", tostring(child.professionID),
+      tostring(child.professionName), tostring(child.skillLevel), tostring(child.maxSkillLevel))
+  end
+
+  local ids = tsuiCall("GetAllRecipeIDs")
+  if type(ids) == "table" then
+    local learned = 0
+    for _, id in ipairs(ids) do
+      local info = tsuiCall("GetRecipeInfo", id)
+      if type(info) == "table" and info.learned then
+        learned = learned + 1
+      end
+    end
+    GH.Print("GetAllRecipeIDs: %d gesamt, %d gelernt", #ids, learned)
+    for i = 1, math.min(#ids, 5) do
+      local info = tsuiCall("GetRecipeInfo", ids[i]) or {}
+      GH.Print("  %s: %s, gelernt %s, Kategorie %s", tostring(ids[i]), tostring(info.name),
+        tostring(info.learned), tostring(info.categoryID))
+    end
+  end
+
+  local me = Professions.OwnName()
+  local c = me and GH.store and GH.store:GetChar(me)
+  if c then
+    for name, p in pairs(c.professions or {}) do
+      GH.Print("Gespeichert: %s %s/%s, %d Rezepte, skillLine %s, rev %s", name, tostring(p.skill),
+        tostring(p.max), #(p.recipes or {}), tostring(p.skillLine), tostring(p.rev))
+    end
+  else
+    GH.Print("Gespeichert: nichts für %s", tostring(me))
+  end
+  for _, line in ipairs(Professions.log) do
+    GH.Print("Log: %s", line)
+  end
+end
+
+return Professions

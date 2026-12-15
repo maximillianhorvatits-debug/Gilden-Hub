@@ -99,6 +99,28 @@ describe("Addon lädt in Schein-Umgebung", function()
       end,
       C_ClassColor = { GetClassColor = function() return { r = 1, g = 0.5, b = 0 } end },
       GameTooltip = noopObject(),
+      UnitFullName = function() return "Pét", "Nat" end,
+      UnitName = function() return "Pét" end,
+      GetRealmName = function() return "" end,
+      GetProfessions = function() return 1, 2, nil, 4, nil end,
+      GetProfessionInfo = function(i)
+        if i == 1 then return "Alchemie", 1, 120, 150, 1, 0, 171 end
+        if i == 2 then return "Kräuterkunde", 1, 130, 150, 1, 0, 182 end
+        if i == 4 then return "Angeln", 1, 40, 75, 1, 0, 356 end
+      end,
+      C_TradeSkillUI = {
+        IsTradeSkillReady = function() return _G._tsOpen == true end,
+        IsTradeSkillLinked = function() return _G._tsLinked == true end,
+        GetBaseProfessionInfo = function()
+          return { professionID = 171, professionName = "Alchemie", skillLevel = 125, maxSkillLevel = 150 }
+        end,
+        GetAllRecipeIDs = function()
+          local ids = {}
+          for i = 1, (_G._tsCount or 10) do ids[i] = 2000 + i end
+          return ids
+        end,
+        GetRecipeInfo = function(id) return { recipeID = id, name = "R" .. id, learned = id % 2 == 0 } end,
+      },
     }
     for k, v in pairs(G) do
       saved[k] = _G[k] == nil and false or _G[k]
@@ -111,6 +133,7 @@ describe("Addon lädt in Schein-Umgebung", function()
       _G[k] = v or nil
     end
     _G.LibStub, _G.GildenHub, _G.GildenHubDB, _G._rosterRequests = nil, nil, nil, nil
+    _G._tsOpen, _G._tsLinked, _G._tsCount = nil, nil, nil
   end)
 
   it("lädt alle Dateien, initialisiert die DB und reagiert auf Befehle", function()
@@ -190,6 +213,46 @@ describe("Addon lädt in Schein-Umgebung", function()
     report = table.concat(printed, "\n", before + 1)
     assert.matches('"Bernd von Testhausen"', report)
     assert.matches("Gespeichert: 3 Mitglieder, 1 online", report)
+
+    -- M2: Berufe beim Login gespeichert, eigener Name aus UnitFullName
+    local me = chars["Pét Nat"]
+    assert.is_truthy(me)
+    assert.is_true(me.hasAddon)
+    assert.are.equal(120, me.professions["Alchemie"].skill)
+    assert.are.equal(171, me.professions["Alchemie"].skillLine)
+    assert.are.equal(40, me.professions["Angeln"].skill)
+    assert.are.same({}, me.professions["Alchemie"].recipes)
+
+    -- Fenster nicht bereit: nichts passiert
+    onEvent(eventFrame, "TRADE_SKILL_SHOW")
+    assert.are.same({}, me.professions["Alchemie"].recipes)
+
+    -- Fenster offen: 10 Rezepte, 5 gelernt
+    _G._tsOpen = true
+    onEvent(eventFrame, "TRADE_SKILL_LIST_UPDATE")
+    assert.are.same({ 2002, 2004, 2006, 2008, 2010 }, me.professions["Alchemie"].recipes)
+    assert.are.equal(125, me.professions["Alchemie"].skill)
+    assert.are.equal(10, #ns.db.recipeRef["Alchemie"])
+    assert.matches("Rezepte gespeichert: Alchemie, 5 von 10 gelernt", printed[#printed])
+
+    -- Teil-Scan (nur 2 Rezepte) wird abgelehnt
+    _G._tsCount = 4
+    onEvent(eventFrame, "TRADE_SKILL_LIST_UPDATE")
+    assert.are.equal(5, #me.professions["Alchemie"].recipes)
+    assert.are.equal("partial", ns.Professions.lastRecipeScan.result)
+
+    -- Fremdes (verlinktes) Fenster wird nicht gespeichert
+    _G._tsCount, _G._tsLinked = 20, true
+    onEvent(eventFrame, "TRADE_SKILL_LIST_UPDATE")
+    assert.are.equal(5, #me.professions["Alchemie"].recipes)
+    _G._tsLinked = false
+
+    before = #printed
+    slash("debug prof")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("Eigener Name: Pét Nat", report)
+    assert.matches("GetAllRecipeIDs: 20 gesamt, 10 gelernt", report)
+    assert.matches("Gespeichert: Alchemie", report)
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet
     _G.GetNumGuildMembers = function() return 2, 1 end

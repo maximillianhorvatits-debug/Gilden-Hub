@@ -202,7 +202,7 @@ local function sameList(a, b)
 end
 
 -- Ergebnis eines eigenen Scans speichern.
--- scan = { skill=, max=, recipes={ids} } ; recipes=nil heißt "Rezepte nicht gescannt"
+-- scan = { skill=, max=, skillLine=, recipes={ids} } ; recipes=nil heißt "Rezepte nicht gescannt"
 -- (z. B. Login ohne geöffnetes Berufsfenster) – dann bleiben die alten erhalten.
 -- opts.force = true umgeht den Teil-Scan-Schutz (z. B. nach Verlernen eines Berufs).
 -- Rückgabe: changed (bool), reason ("partial" wenn abgelehnt)
@@ -237,6 +237,10 @@ function Store:SetOwnProfession(charName, profName, scan, opts)
   end
   if scan.max ~= nil and scan.max ~= p.max then
     p.max = scan.max
+    changed = true
+  end
+  if scan.skillLine ~= nil and scan.skillLine ~= p.skillLine then
+    p.skillLine = scan.skillLine -- TradeSkillLineID, sprachunabhängig
     changed = true
   end
   if newRecipes and not sameList(newRecipes, p.recipes) then

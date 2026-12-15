@@ -15,6 +15,7 @@ read_globals = {
   "C_GuildInfo", "GetNumGuildMembers", "GetGuildRosterInfo", "GetGuildRosterLastOnline", "GetGuildInfo",
   "C_Timer", "GetServerTime", "time", "UnitName", "UnitFullName", "GetRealmName",
   "C_ClassColor", "LOCALIZED_CLASS_NAMES_MALE", "GameTooltip",
+  "GetProfessions", "GetProfessionInfo", "C_TradeSkillUI", "date",
 }
 
 files["tests/**"] = { std = "+busted" }

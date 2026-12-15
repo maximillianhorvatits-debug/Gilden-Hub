@@ -53,11 +53,18 @@ local handlers = {} -- event -> Liste von Funktionen
 function GH.RegisterEvent(event, fn)
   local list = handlers[event]
   if not list then
+    -- Unbekannte Events werfen in neueren Clients einen Fehler; dann nur merken.
+    local ok = pcall(eventFrame.RegisterEvent, eventFrame, event)
+    if not ok then
+      GH.unknownEvents = GH.unknownEvents or {}
+      GH.unknownEvents[#GH.unknownEvents + 1] = event
+      return false
+    end
     list = {}
     handlers[event] = list
-    eventFrame:RegisterEvent(event)
   end
   list[#list + 1] = fn
+  return true
 end
 
 -- Ohne fn werden alle Abonnenten des Events entfernt.
@@ -116,6 +123,9 @@ local function onLogin()
   GH.Print(L.LOADED, GH.version)
   if GH.Roster and GH.Roster.OnLogin then
     GH.Roster.OnLogin()
+  end
+  if GH.Professions and GH.Professions.OnLogin then
+    GH.Professions.OnLogin()
   end
 end
 GH.RegisterEvent("PLAYER_LOGIN", onLogin)
@@ -186,6 +196,10 @@ function GH.DebugReport()
     LibStub and tostring(LibStub.minor) or "fehlt",
     libVersion("CallbackHandler-1.0"), libVersion("LibDataBroker-1.1"), libVersion("LibDBIcon-1.0"))
 
+  if GH.unknownEvents then
+    GH.Print("Unbekannte Events: %s", table.concat(GH.unknownEvents, ", "))
+  end
+
   local present, missing = {}, {}
   for _, path in ipairs(API_PROBES) do
     if type(lookup(path)) == "function" then
@@ -211,6 +225,7 @@ local function printHelp()
   GH.Print(L.HELP_TOGGLE)
   GH.Print(L.HELP_DEBUG)
   GH.Print(L.HELP_DEBUG_ROSTER)
+  GH.Print(L.HELP_DEBUG_PROF)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -221,6 +236,8 @@ local commands = {
   debug = function(arg)
     if arg == "roster" then
       GH.Roster.DebugReport()
+    elseif arg == "prof" then
+      GH.Professions.DebugReport()
     else
       GH.DebugReport()
     end

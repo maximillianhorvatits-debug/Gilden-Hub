@@ -46,4 +46,6 @@ GH.locales.enUS = {
   ROSTER_LOADING = "Loading guild roster...",
   NO_MATCHES = "No members match the filters.",
   STATUS_MEMBERS = "%d members, %d online · %d of %d use GildenHub",
+  HELP_DEBUG_PROF = "/gh debug prof - print raw profession and recipe data",
+  RECIPES_SCANNED = "Recipes saved: %s, %d of %d learned.",
 }
