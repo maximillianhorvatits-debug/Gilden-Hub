@@ -359,4 +359,114 @@ function Store:MissingRecipes(referenceIds)
   return out
 end
 
+-- ---------------------------------------------------------------------------
+-- Synchronisation (M4): ganzer Charakter als Schnappschuss
+-- Format (kurze Schlüssel, weil es über Addon-Nachrichten geht):
+--   { r = dataRev, f = { [Beruf] = { s = skill, m = max, l = skillLine, r = rev, i = {Rezept-IDs} } } }
+-- ---------------------------------------------------------------------------
+
+Store.SYNC_MAX_PROFESSIONS = 20
+Store.SYNC_MAX_RECIPES = 3000
+
+-- Schnappschuss der Berufsdaten eines Charakters oder nil
+function Store:CharSnapshot(name)
+  local c = self:GetChar(name)
+  if not c then
+    return nil
+  end
+  local f = {}
+  for profName, p in pairs(c.professions or {}) do
+    f[profName] = {
+      s = p.skill or 0, m = p.max or 0, l = p.skillLine, r = p.rev or 0,
+      i = cleanIds(p.recipes),
+    }
+  end
+  return { r = c.dataRev or 0, f = f }
+end
+
+-- Prüft einen empfangenen Schnappschuss und gibt eine bereinigte Fassung zurück
+-- (oder nil, grund). Daten kommen von anderen Spielern: nichts ungeprüft übernehmen.
+function Store.CleanSnapshot(data)
+  if type(data) ~= "table" or type(data.f) ~= "table" then
+    return nil, "format"
+  end
+  local rev = tonumber(data.r)
+  if not rev or rev < 0 or rev ~= math.floor(rev) then
+    return nil, "rev"
+  end
+  local f, count = {}, 0
+  for profName, p in pairs(data.f) do
+    if type(profName) ~= "string" or profName == "" or #profName > 60 or type(p) ~= "table" then
+      return nil, "profession"
+    end
+    count = count + 1
+    if count > Store.SYNC_MAX_PROFESSIONS then
+      return nil, "too many professions"
+    end
+    if p.i ~= nil and type(p.i) ~= "table" then
+      return nil, "recipes"
+    end
+    local ids = cleanIds(p.i)
+    if #ids > Store.SYNC_MAX_RECIPES then
+      return nil, "too many recipes"
+    end
+    f[profName] = {
+      s = tonumber(p.s) or 0, m = tonumber(p.m) or 0, l = tonumber(p.l), r = tonumber(p.r) or 0, i = ids,
+    }
+  end
+  return { r = rev, f = f }
+end
+
+-- Schnappschuss eines anderen Spielers übernehmen, wenn er neuer ist (höhere dataRev).
+-- Ersetzt die Berufe komplett, so verschwinden auch verlernte Berufe.
+-- extra: { version = Addon-Version } (optional). Rückgabe: true wenn übernommen, sonst false, grund
+function Store:ApplyRemoteChar(name, data, extra)
+  local clean, err = Store.CleanSnapshot(data)
+  if not clean then
+    return false, err
+  end
+  local c = self:EnsureChar(name)
+  if not c then
+    return false, "name"
+  end
+  if c.hasAddon and (c.dataRev or 0) >= clean.r then
+    return false, "old"
+  end
+  local profs = {}
+  for profName, p in pairs(clean.f) do
+    profs[profName] = { skill = p.s, max = p.m, skillLine = p.l, rev = p.r, recipes = p.i }
+  end
+  c.professions = profs
+  c.dataRev = clean.r
+  c.hasAddon = true
+  if extra and type(extra.version) == "string" then
+    c.addonVersion = extra.version:sub(1, 20)
+  end
+  return true
+end
+
+-- Datenstände aller Charaktere mit Addon-Daten: { [Name] = dataRev }
+function Store:KnownRevs()
+  local out = {}
+  for key, c in pairs(self.db.chars) do
+    if c.hasAddon then
+      out[key] = c.dataRev or 0
+    end
+  end
+  return out
+end
+
+-- Eigene dataRev über einen fremden Stand heben (z. B. nach gelöschten SavedVariables
+-- kennen andere noch eine höhere Nummer). Rückgabe: neue dataRev
+function Store:BumpOwnRev(name, atLeast)
+  local c = self:EnsureChar(name)
+  if not c then
+    return nil
+  end
+  if (c.dataRev or 0) <= atLeast then
+    c.dataRev = atLeast + 1
+  end
+  return c.dataRev
+end
+
 return Store

@@ -130,6 +130,15 @@ describe("Addon lädt in Schein-Umgebung", function()
         end,
       },
       C_Spell = { GetSpellName = function(id) return "Spell" .. id end },
+      C_ChatInfo = {
+        RegisterAddonMessagePrefix = function(prefix) _G._prefix = prefix return true end,
+        SendAddonMessage = function(prefix, msg, channel)
+          _G._addonSent = _G._addonSent or {}
+          table.insert(_G._addonSent, { prefix = prefix, msg = msg, channel = channel })
+          return 0
+        end,
+        InChatMessagingLockdown = function() return false end,
+      },
       C_Item = {
         GetItemInfo = function(id)
           if id == 900 then return "Leichtes Leder", "link900", 1, 5, 0, "", "", 20, "", 111, 0, 7, 6 end
@@ -338,6 +347,29 @@ describe("Addon lädt in Schein-Umgebung", function()
     slash("debug ui")
     assert.matches("UI%-Vorlagen", table.concat(printed, "\n", before + 1))
 
+    -- M4: HELLO beim Login über GUILD gesendet, PROF eines anderen Spielers kommt an
+    assert.are.equal("GILDENHUB", _G._prefix)
+    assert.is_truthy(_G._addonSent and _G._addonSent[1])
+    assert.are.equal("GUILD", _G._addonSent[1].channel)
+    assert.matches("^1HELLO:", _G._addonSent[1].msg)
+    local payload = ns.Protocol.Encode("PROF", {
+      o = "Bernd von Testhausen", c = "Bernd von Testhausen", v = "0.5.0", r = 3,
+      f = { Schmiedekunst = { s = 187, m = 225, r = 2, i = { 2661, 2662 } } },
+    })
+    for _, frame in ipairs(ns.Protocol.Split(payload, 7)) do
+      onEvent(eventFrame, "CHAT_MSG_ADDON", "GILDENHUB", frame, "GUILD", "Bernd")
+    end
+    local bernd = chars["Bernd von Testhausen"]
+    assert.is_true(bernd.hasAddon)
+    assert.are.equal(187, bernd.professions["Schmiedekunst"].skill)
+    assert.are.equal("R2661", ns.db.recipeInfo[2661].name)
+    before = #printed
+    slash("debug sync")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("== Sync ==", report, 1, true)
+    assert.matches("PROF=1", report)
+    assert.matches("Bernd von Testhausen %(rev 3", report)
+
     local lines, itemShown = {}, nil
     _G.GameTooltip = setmetatable({
       AddLine = function(_, text) lines[#lines + 1] = text end,
@@ -354,6 +386,6 @@ describe("Addon lädt in Schein-Umgebung", function()
     _G.GetNumGuildMembers = function() return 3, 2 end
     onEvent(eventFrame, "GUILD_ROSTER_UPDATE")
     assert.is_false(chars["Carla Muster"].inGuild)
-    assert.are.equal("3 Mitglieder, 2 online · 1 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
+    assert.are.equal("3 Mitglieder, 2 online · 2 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
   end)
 end)

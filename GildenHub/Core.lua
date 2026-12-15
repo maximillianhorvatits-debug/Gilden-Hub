@@ -127,6 +127,9 @@ local function onLogin()
   if GH.Professions and GH.Professions.OnLogin then
     GH.Professions.OnLogin()
   end
+  if GH.Net and GH.Net.OnLogin then
+    GH.Net.OnLogin()
+  end
   if GH.Items and GH.Items.OnLogin then
     GH.Items.OnLogin()
   end
@@ -234,6 +237,8 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG_PROF)
   GH.Print(L.HELP_DEBUG_ITEMS)
   GH.Print(L.HELP_DEBUG_UI)
+  GH.Print(L.HELP_DEBUG_SYNC)
+  GH.Print(L.HELP_SYNC)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -248,6 +253,8 @@ local commands = {
       GH.Professions.DebugReport()
     elseif arg == "items" then
       GH.UI.panels.recipes.DebugItems()
+    elseif arg == "sync" then
+      GH.Net.DebugReport()
     elseif arg == "ui" then
       GH.UI.Style.DebugReport()
     else
@@ -256,6 +263,9 @@ local commands = {
   end,
   help = printHelp,
   minimap = function() GH.Minimap.Toggle() end,
+  sync = function()
+    GH.Print(GH.Net.HelloNow() and L.SYNC_HELLO_SENT or L.SYNC_UNAVAILABLE)
+  end,
   reset = function() GH.UI.ResetPosition() end,
 }
 

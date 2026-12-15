@@ -1,0 +1,250 @@
+-- Sync zwischen mehreren Spielern (Model/Sync.lua) über ein simuliertes Gildennetz.
+-- Nachrichten laufen echt durch Protocol: Encode -> Split -> Reassembler -> Decode.
+local helper = require("tests.helper")
+
+local function newWorld()
+  local world = { clock = 0, timers = {}, players = {}, wire = {} }
+
+  function world.run(untilTime)
+    while true do
+      table.sort(world.timers, function(a, b) return a.due < b.due end)
+      local t = world.timers[1]
+      if not t or t.due > untilTime then
+        break
+      end
+      table.remove(world.timers, 1)
+      world.clock = t.due
+      t.fn()
+    end
+    world.clock = untilTime
+  end
+
+  function world.add(name, opts)
+    opts = opts or {}
+    local GH = helper.load()
+    assert(loadfile("GildenHub/Model/Sync.lua"))("GildenHub", GH)
+    local p = { name = name, GH = GH, keys = {}, msgId = 0 }
+    p.store = GH.Store.New(opts.db)
+    p.reasm = GH.Protocol.Reassembler.New()
+    p.changes = 0
+    p.sync = GH.Sync.New({
+      store = p.store,
+      me = name,
+      version = opts.version or "0.5.0",
+      send = function(msgType, body)
+        local payload = assert(GH.Protocol.Encode(msgType, body))
+        p.msgId = p.msgId + 1
+        local frames = assert(GH.Protocol.Split(payload, p.msgId))
+        world.wire[#world.wire + 1] = { from = name, type = msgType, c = body.c, frames = #frames }
+        for _, other in ipairs(world.players) do
+          if other.online then
+            for _, f in ipairs(frames) do
+              local full = other.reasm:Receive(name, f, world.clock)
+              if full then
+                local mt, b = other.GH.Protocol.Decode(full)
+                other.sync:Receive(mt, b)
+              end
+            end
+          end
+        end
+      end,
+      schedule = function(key, delay, fn)
+        local due = world.clock + delay
+        local existing = p.keys[key]
+        if existing and existing.due <= due then
+          return
+        end
+        if existing then existing.dead = true end
+        local t
+        t = { due = due, fn = function()
+          if t.dead then return end
+          p.keys[key] = nil
+          fn()
+        end }
+        p.keys[key] = t
+        world.timers[#world.timers + 1] = t
+      end,
+      cancel = function(key)
+        if p.keys[key] then
+          p.keys[key].dead = true
+          p.keys[key] = nil
+        end
+      end,
+      random = function(lo, hi) return lo + (hi - lo) * (opts.rand or 0.5) end,
+      now = function() return world.clock end,
+      isOnline = function(n)
+        for _, o in ipairs(world.players) do
+          if o.name == n then return o.online end
+        end
+        return false
+      end,
+      onChange = function() p.changes = p.changes + 1 end,
+    })
+    p.online = true
+    world.players[#world.players + 1] = p
+    return p
+  end
+
+  function world.count(msgType, c)
+    local n = 0
+    for _, m in ipairs(world.wire) do
+      if m.type == msgType and (c == nil or m.c == c) then n = n + 1 end
+    end
+    return n
+  end
+
+  return world
+end
+
+local function learn(p, prof, skill, recipes)
+  p.store:SetOwnProfession(p.name, prof, { skill = skill, max = 300, skillLine = 165, recipes = recipes })
+  p.store:GetChar(p.name).hasAddon = true
+end
+
+describe("Sync", function()
+  it("zwei Spieler sehen gegenseitig Berufe und Rezepte", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat", { rand = 0.2 })
+    learn(anna, "Alchemie", 120, { 2330, 2332 })
+    learn(pet, "Lederverarbeitung", 251, { 2149, 2152, 2153 })
+
+    anna.sync:Hello()
+    pet.sync:Hello()
+    w.run(60)
+
+    local seenByAnna = anna.store:GetChar("Pét Nat")
+    assert.is_true(seenByAnna.hasAddon)
+    assert.are.same({ 2149, 2152, 2153 }, seenByAnna.professions["Lederverarbeitung"].recipes)
+    assert.are.equal(251, seenByAnna.professions["Lederverarbeitung"].skill)
+    assert.are.equal("0.5.0", seenByAnna.addonVersion)
+    local seenByPet = pet.store:GetChar("Anna Beispiel")
+    assert.are.same({ 2330, 2332 }, seenByPet.professions["Alchemie"].recipes)
+    assert.is_true(anna.store:Knows("Pét Nat", 2152))
+    -- jeder Stand nur einmal gesendet
+    assert.are.equal(1, w.count("PROF", "Anna Beispiel"))
+    assert.are.equal(1, w.count("PROF", "Pét Nat"))
+    assert.is_true(anna.changes > 0)
+  end)
+
+  it("Änderung nach einem Scan wird verteilt", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat")
+    learn(anna, "Alchemie", 120, { 2330 })
+    anna.sync:Hello()
+    pet.sync:Hello()
+    w.run(60)
+    learn(anna, "Alchemie", 125, { 2330, 2332 })
+    anna.sync:OwnChanged()
+    w.run(120)
+    assert.are.same({ 2330, 2332 }, pet.store:GetChar("Anna Beispiel").professions["Alchemie"].recipes)
+    assert.are.equal(125, pet.store:GetChar("Anna Beispiel").professions["Alchemie"].skill)
+  end)
+
+  it("leitet Daten eines Offline-Mitglieds weiter, nur einer sendet", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel", { rand = 0.1 })
+    local bernd = w.add("Bernd Test", { rand = 0.9 })
+    learn(anna, "Alchemie", 120, { 2330, 2332 })
+    anna.sync:Hello()
+    bernd.sync:Hello()
+    w.run(60)
+    assert.is_true(bernd.store:Knows("Anna Beispiel", 2332))
+
+    -- Anna geht offline, Carla kommt neu dazu
+    anna.online = false
+    local carla = w.add("Carla Neu")
+    local before = w.count("PROF", "Anna Beispiel")
+    carla.sync:Hello()
+    w.run(120)
+    assert.is_true(carla.store:Knows("Anna Beispiel", 2332))
+    assert.are.equal(before + 1, w.count("PROF", "Anna Beispiel"))
+  end)
+
+  it("Offline-Spieler bekommt beim nächsten Login alles nach", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat")
+    learn(anna, "Alchemie", 120, { 2330 })
+    anna.sync:Hello()
+    pet.sync:Hello()
+    w.run(60)
+    pet.online = false
+    learn(anna, "Alchemie", 130, { 2330, 2332, 2334 })
+    anna.sync:OwnChanged()
+    w.run(120)
+    assert.are.same({ 2330 }, pet.store:GetChar("Anna Beispiel").professions["Alchemie"].recipes)
+    pet.online = true
+    pet.sync:Hello()
+    w.run(200)
+    assert.are.same({ 2330, 2332, 2334 }, pet.store:GetChar("Anna Beispiel").professions["Alchemie"].recipes)
+  end)
+
+  it("ältere Stände werden ignoriert, verlernte Berufe verschwinden", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat")
+    learn(anna, "Alchemie", 120, { 2330 })
+    learn(anna, "Kräuterkunde", 100, {})
+    anna.sync:Hello()
+    pet.sync:Hello()
+    w.run(60)
+    assert.is_truthy(pet.store:GetChar("Anna Beispiel").professions["Kräuterkunde"])
+    anna.store:RemoveOwnProfession("Anna Beispiel", "Kräuterkunde")
+    anna.sync:OwnChanged()
+    w.run(120)
+    assert.is_nil(pet.store:GetChar("Anna Beispiel").professions["Kräuterkunde"])
+    -- alter Stand von jemand anderem: wird nicht übernommen
+    local ok, why = pet.sync:Receive("PROF", {
+      o = "Bernd Test", c = "Anna Beispiel", r = 1, f = { Alchemie = { s = 1, m = 75, r = 1, i = { 1 } } },
+    })
+    assert.is_false(ok)
+    assert.are.equal("old", why)
+    assert.are.same({ 2330 }, pet.store:GetChar("Anna Beispiel").professions["Alchemie"].recipes)
+  end)
+
+  it("Selbstheilung: nach gelöschten Daten hebt der Besitzer seine Revision an", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat")
+    for i = 1, 5 do learn(anna, "Alchemie", 100 + i, { 2330 }) end
+    anna.sync:Hello()
+    pet.sync:Hello()
+    w.run(60)
+    assert.are.equal(5, pet.store:GetChar("Anna Beispiel").dataRev)
+
+    -- Anna löscht ihre SavedVariables und scannt neu: dataRev beginnt wieder bei 1
+    anna.store = anna.GH.Store.New(nil)
+    anna.sync.store = anna.store
+    anna.sync.lastSent = {}
+    learn(anna, "Alchemie", 200, { 2330, 2332 })
+    anna.sync:Hello()
+    w.run(200)
+    assert.is_true(anna.store:GetChar("Anna Beispiel").dataRev > 5)
+    assert.are.equal(200, pet.store:GetChar("Anna Beispiel").professions["Alchemie"].skill)
+  end)
+
+  it("ignoriert eigenes Echo und kaputte Nachrichten", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    assert.is_false(anna.sync:Receive("HELLO", { o = "Anna Beispiel", r = 99 }))
+    assert.is_false(anna.sync:Receive("PROF", { c = "x" }))
+    assert.is_false(anna.sync:Receive("PROF", { o = "Bernd Test", c = "Carla", r = 2, f = "kaputt" }))
+    assert.is_false(anna.sync:Receive("PROF", { o = "Bernd Test", c = "Carla", r = 2, f = { [1] = {} } }))
+    assert.is_nil(anna.store:GetChar("Carla"))
+    assert.is_true(anna.sync.stats.errors >= 2)
+  end)
+
+  it("REQ: Besitzer antwortet, andere Anfragen entfallen", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    local pet = w.add("Pét Nat")
+    learn(anna, "Alchemie", 120, { 2330 })
+    anna.sync:Hello()
+    w.run(60)
+    -- Pét hat Annas HELLO gesehen und Daten angefordert
+    assert.are.equal(1, w.count("REQ", "Anna Beispiel"))
+    assert.is_true(pet.store:Knows("Anna Beispiel", 2330))
+  end)
+end)
