@@ -367,6 +367,7 @@ end
 
 Store.SYNC_MAX_PROFESSIONS = 20
 Store.SYNC_MAX_RECIPES = 3000
+Store.SYNC_MAX_WISHES = 300
 
 -- Schnappschuss der Berufsdaten eines Charakters oder nil
 function Store:CharSnapshot(name)
@@ -381,7 +382,8 @@ function Store:CharSnapshot(name)
       i = cleanIds(p.recipes),
     }
   end
-  return { r = c.dataRev or 0, f = f }
+  local w = cleanIds(c.wishes)
+  return { r = c.dataRev or 0, f = f, w = #w > 0 and w or nil }
 end
 
 -- Prüft einen empfangenen Schnappschuss und gibt eine bereinigte Fassung zurück
@@ -414,7 +416,15 @@ function Store.CleanSnapshot(data)
       s = tonumber(p.s) or 0, m = tonumber(p.m) or 0, l = tonumber(p.l), r = tonumber(p.r) or 0, i = ids,
     }
   end
-  return { r = rev, f = f }
+  -- Wunschliste (Rezept-IDs, optional)
+  if data.w ~= nil and type(data.w) ~= "table" then
+    return nil, "wishes"
+  end
+  local w = cleanIds(data.w)
+  if #w > Store.SYNC_MAX_WISHES then
+    return nil, "too many wishes"
+  end
+  return { r = rev, f = f, w = w }
 end
 
 -- Schnappschuss eines anderen Spielers übernehmen, wenn er neuer ist (höhere dataRev).
@@ -437,6 +447,7 @@ function Store:ApplyRemoteChar(name, data, extra)
     profs[profName] = { skill = p.s, max = p.m, skillLine = p.l, rev = p.r, recipes = p.i }
   end
   c.professions = profs
+  c.wishes = #clean.w > 0 and clean.w or nil
   c.dataRev = clean.r
   c.hasAddon = true
   if extra and type(extra.version) == "string" then
@@ -495,6 +506,70 @@ function Store:BumpOwnRev(name, atLeast)
     c.dataRev = atLeast + 1
   end
   return c.dataRev
+end
+
+----------------------------------------------------------------------
+-- Rezept-Wunschliste: jeder Charakter pflegt seine eigene, sie reist im Schnappschuss mit
+----------------------------------------------------------------------
+
+function Store:IsWished(name, recipeId)
+  local c = self:GetChar(name)
+  for _, id in ipairs(c and c.wishes or {}) do
+    if id == recipeId then
+      return true
+    end
+  end
+  return false
+end
+
+-- Wunsch an/aus. Erhöht dataRev, damit die Gilde es mitbekommt. Rückgabe: jetzt gewünscht?
+function Store:ToggleWish(name, recipeId)
+  local c = self:EnsureChar(name)
+  if not c or type(recipeId) ~= "number" then
+    return nil
+  end
+  local list, found = {}, false
+  for _, id in ipairs(c.wishes or {}) do
+    if id == recipeId then
+      found = true
+    else
+      list[#list + 1] = id
+    end
+  end
+  if not found then
+    if #list >= Store.SYNC_MAX_WISHES then
+      return nil
+    end
+    list[#list + 1] = recipeId
+  end
+  list = cleanIds(list)
+  c.wishes = #list > 0 and list or nil
+  c.dataRev = (c.dataRev or 0) + 1
+  return not found
+end
+
+-- Wer (in der Gilde) wünscht sich dieses Rezept? Liste von Namen, online zuerst
+function Store:WishedBy(recipeId)
+  local out = {}
+  for _, key in ipairs(self:CharNames(function(c) return c.inGuild ~= false end)) do
+    if self:IsWished(key, recipeId) then
+      out[#out + 1] = key
+    end
+  end
+  return out
+end
+
+-- Alle Wünsche der Gilde: { [Rezept-ID] = Anzahl }
+function Store:WishCounts()
+  local out = {}
+  for _, c in pairs(self.db.chars) do
+    if c.inGuild ~= false then
+      for _, id in ipairs(c.wishes or {}) do
+        out[id] = (out[id] or 0) + 1
+      end
+    end
+  end
+  return out
 end
 
 return Store

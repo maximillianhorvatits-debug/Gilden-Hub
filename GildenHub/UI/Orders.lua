@@ -11,7 +11,7 @@ GH.UI.panels.orders = Panel
 
 local NAV_WIDTH = 150
 local NAV_HEIGHT = 22
-local VIEWS = { "crafting", "requested", "open" }
+local VIEWS = { "crafting", "requested", "open", "shopping" }
 
 local state = { view = "crafting", selected = nil }
 Panel.state = state
@@ -33,8 +33,49 @@ local STATUS_COLOR = {
   UEBERGEBEN = "|cff40ff40", ABGEBROCHEN = "|cff888888",
 }
 
+-- Materialien eines Rezepts: gescannte Daten, sonst Referenzliste. Rückgabe: reagents, Ertrag
+local function recipeOfFn()
+  local info = GH.db.recipeInfo or {}
+  local ref
+  return function(recipeId)
+    local ri = recipeId and info[recipeId]
+    if ri and ri.reagents and #ri.reagents > 0 then
+      return ri.reagents, ri.qty
+    end
+    ref = ref or (GH.Reference and GH.Reference.Merge() or {})
+    for _, set in pairs(ref) do
+      local e = set[recipeId]
+      if type(e) == "table" and e.reagents then
+        return e.reagents, nil
+      end
+    end
+    return nil
+  end
+end
+
+-- Einkaufsliste (Model/Shopping.lua) mit AH-Preisen. Rückgabe: Zeilen, Summe, Aufträge, ohne Materialdaten
+function Panel.ShoppingRows()
+  local me = S().Me()
+  if not me then
+    return {}, nil, 0, 0
+  end
+  local list, used, unknown = GH.Shopping.Build(GH.db.orders or {}, me, recipeOfFn(), GH.Items.BagCount)
+  local sum = GH.Shopping.Cost(list, function(id) return (GH.Prices.Get(id)) end)
+  local rows = {}
+  for _, e in ipairs(list) do
+    local it = GH.Items.Get(e.itemID)
+    rows[#rows + 1] = {
+      shop = e, id = "item:" .. e.itemID, name = it.name or ("#" .. e.itemID), icon = it.icon, quality = it.quality,
+    }
+  end
+  return rows, sum, used, unknown
+end
+
 -- Zeilen der gewählten Ansicht
 function Panel.BuildRows(view)
+  if view == "shopping" then
+    return (Panel.ShoppingRows())
+  end
   local all = GH.db.orders or {}
   local me = S().Me()
   local ids = {}
@@ -413,6 +454,9 @@ function Panel.OnBagUpdate()
   if dialog and dialog:IsShown() then
     materialsRefresh(dialog, dialog.recipeData, dialog.mode == "reassign")
   end
+  if GH.UI.activeTab == "orders" then
+    GH.UI.Refresh() -- Einkaufsliste und Zähler
+  end
 end
 
 function Panel.SubmitDialog()
@@ -444,9 +488,20 @@ end
 
 local NEXT_LABEL = { ANGENOMMEN = "ORDER_DO_ACCEPT", HERGESTELLT = "ORDER_DO_CRAFTED", UEBERGEBEN = "ORDER_DO_DELIVERED" }
 
-local function updateActions()
-  local o = state.selected and (GH.db.orders or {})[state.selected]
+local function updateActions(shopping)
   local a = ui.actions
+  if state.view == "shopping" then
+    for _, b in ipairs(a.buttons) do b:Hide() end
+    shopping = shopping or {}
+    local sum, used, unknown = shopping.sum, shopping.used, shopping.unknown
+    local text = string.format(L.SHOPPING_SUMMARY, used or 0, sum and GH.PricesScan.Money(sum) or L.NO_AH_PRICE)
+    if (unknown or 0) > 0 then
+      text = text .. " |cff888888" .. string.format(L.SHOPPING_UNKNOWN, unknown) .. "|r"
+    end
+    a.label:SetText(text)
+    return
+  end
+  local o = state.selected and (GH.db.orders or {})[state.selected]
   if not o then
     a.label:SetText(L.ORDER_SELECT_HINT)
     for _, b in ipairs(a.buttons) do b:Hide() end
@@ -463,7 +518,23 @@ local function updateActions()
   a.cancel:SetShown(can.cancel)
 end
 
+local function fillShopping(row, d)
+  local c, e = row.cells, d.shop
+  local icon = d.icon and ("|T" .. d.icon .. ":16:16|t ") or ""
+  c.name:SetText(icon .. d.name)
+  c.name:SetTextColor(GH.Items.QualityColor(d.quality or 1))
+  c.qty:SetText(e.missing > 0 and ("|cffff4040" .. e.missing .. "|r") or "|cff40ff40-|r")
+  local color = e.missing > 0 and "|cffff4040" or "|cff40ff40"
+  c.person:SetText(string.format("%s%d / %d|r", color, e.have, e.need))
+  c.materials:SetText(e.missing > 0 and (e.unit and GH.PricesScan.Money(e.unit) or "|cff888888-|r") or "")
+  c.status:SetText(e.missing > 0 and (e.total and GH.PricesScan.Money(e.total) or "|cff888888-|r") or "")
+  if row.ghSelected then row.ghSelected:Hide() end
+end
+
 local function fill(row, d)
+  if d.shop then
+    return fillShopping(row, d)
+  end
   local c = row.cells
   local o = d.order
   local icon = d.icon and ("|T" .. d.icon .. ":16:16|t ") or ""
@@ -485,6 +556,16 @@ local function fill(row, d)
 end
 
 local function showTooltip(row, d)
+  if d.shop then
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    if GameTooltip.SetItemByID then
+      GameTooltip:SetItemByID(d.shop.itemID)
+    else
+      GameTooltip:SetHyperlink("item:" .. d.shop.itemID)
+    end
+    GameTooltip:Show()
+    return
+  end
   local o = d.order
   local data = recipeData(o.recipeId)
   if data then
@@ -541,6 +622,7 @@ function Panel.Create(parent)
     onEnter = showTooltip,
     onLeave = function() recipesPanel().HideTooltip() end,
     onClick = function(_, d)
+      if d.shop then return end
       state.selected = state.selected ~= d.id and d.id or nil
       Panel.Refresh()
     end,
@@ -595,18 +677,37 @@ function Panel.Refresh()
     return
   end
   local crafting, requested, open = S().Counts()
-  local counts = { crafting = crafting, requested = requested, open = open }
+  local shopRows, sum, used, unknown = Panel.ShoppingRows()
+  local missing = 0
+  for _, r in ipairs(shopRows) do
+    if r.shop.missing > 0 then missing = missing + 1 end
+  end
+  local counts = { crafting = crafting, requested = requested, open = open, shopping = missing }
   for _, b in ipairs(ui.nav) do
     b:SetText(string.format("%s |cff888888(%d)|r", L["ORDER_VIEW_" .. b.view], counts[b.view]))
     b.select:SetShown(b.view == state.view)
   end
-  local rows = Panel.BuildRows(state.view)
+  local rows = state.view == "shopping" and shopRows or Panel.BuildRows(state.view)
   if state.selected and not (GH.db.orders or {})[state.selected] then
     state.selected = nil
   end
-  ui.table.headers.person:SetText(state.view == "requested" and L.ORDER_CRAFTER or L.ORDER_REQUESTER)
+  -- Spaltenköpfe je Ansicht (Einkaufsliste nutzt dieselbe Tabelle)
+  local h = ui.table.headers
+  if state.view == "shopping" then
+    h.name:SetText(L.SHOP_COL_ITEM)
+    h.qty:SetText(L.SHOP_COL_MISSING)
+    h.person:SetText(L.SHOP_COL_HAVE)
+    h.materials:SetText(L.PRICE_UNIT)
+    h.status:SetText(L.PRICE_TOTAL)
+  else
+    h.name:SetText(L.ORDER_COL_ITEM)
+    h.qty:SetText(L.ORDER_COL_QTY)
+    h.person:SetText(state.view == "requested" and L.ORDER_CRAFTER or L.ORDER_REQUESTER)
+    h.materials:SetText(L.ORDER_COL_MATERIALS)
+    h.status:SetText(L.ORDER_COL_STATUS)
+  end
   ui.table:SetData(rows, fill, L["ORDER_EMPTY_" .. state.view])
-  updateActions()
+  updateActions({ sum = sum, used = used, unknown = unknown })
   GH.UI.SetStatus(string.format(L.STATUS_ORDERS, crafting, requested, open))
 end
 

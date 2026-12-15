@@ -189,6 +189,86 @@ function Service.Counts()
   return crafting, requested, open
 end
 
+----------------------------------------------------------------------
+-- Login: alte Aufträge aufräumen, Übersicht im Chat
+----------------------------------------------------------------------
+
+Service.KEEP_FINAL = 60 * 86400 -- abgeschlossene Aufträge so lange behalten
+Service.NOTICE_DELAY = 25       -- nach HELLO und Nachholen (Net.HELLO_DELAY + Antworten)
+
+-- Abgeschlossene Aufträge älter als KEEP_FINAL löschen. Rückgabe: Anzahl
+function Service.Prune(t)
+  local n = 0
+  local limit = (t or now()) - Service.KEEP_FINAL
+  local all = orders()
+  for id, o in pairs(all) do
+    if O.IsFinal(o.status) and (o.updatedAt or 0) < limit then
+      all[id] = nil
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- { waiting = für mich herzustellen/anzunehmen, ready = fertig zur Abholung, open = offen für mich,
+--   shopping = Materialien, die mir für meine Aufträge fehlen }
+function Service.Summary()
+  local me = Service.Me()
+  local out = { waiting = 0, ready = 0, open = 0, shopping = 0 }
+  if not me then
+    return out
+  end
+  for _, o in pairs(orders()) do
+    if o.crafter and GH.Names.Equal(o.crafter, me) and (o.status == O.Status.OPEN or o.status == O.Status.ACCEPTED) then
+      out.waiting = out.waiting + 1
+    elseif GH.Names.Equal(o.requester, me) and o.status == O.Status.CRAFTED then
+      out.ready = out.ready + 1
+    end
+  end
+  local _, _, open = Service.Counts()
+  out.open = open
+  local panel = GH.UI and GH.UI.panels and GH.UI.panels.orders
+  if panel and panel.ShoppingRows then
+    for _, r in ipairs(panel.ShoppingRows()) do
+      if r.shop.missing > 0 then out.shopping = out.shopping + 1 end
+    end
+  end
+  return out
+end
+
+-- Übersicht im Chat (nur wenn es etwas zu tun gibt). Rückgabe: true wenn ausgegeben
+function Service.LoginNotice()
+  local s = Service.Summary()
+  if s.waiting + s.ready + s.open == 0 then
+    return false
+  end
+  GH.Print(L.LOGIN_NOTICE, s.waiting, s.ready, s.open)
+  if s.shopping > 0 then
+    GH.Print(L.LOGIN_NOTICE_SHOPPING, s.shopping)
+  end
+  return true
+end
+
+function Service.NoticeEnabled()
+  return not (GH.db and GH.db.config.loginNotice == false)
+end
+
+function Service.ToggleNotice()
+  GH.db.config.loginNotice = not Service.NoticeEnabled()
+  return Service.NoticeEnabled()
+end
+
+function Service.OnLogin()
+  Service.Prune()
+  if Service.NoticeEnabled() and C_Timer and type(C_Timer.After) == "function" then
+    C_Timer.After(Service.NOTICE_DELAY, function()
+      if type(IsInGuild) ~= "function" or IsInGuild() then
+        Service.LoginNotice()
+      end
+    end)
+  end
+end
+
 -- /gh debug orders
 function Service.DebugReport()
   GH.Print(L.ORDERS_DEBUG_HEADER)

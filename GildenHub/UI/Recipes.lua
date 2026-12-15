@@ -485,11 +485,20 @@ function Panel.ShowTooltip(row, d)
       GameTooltip:AddLine(string.format(L.TOOLTIP_REQ_SKILL, d.reqSkill), 1, 1, 1)
     end
     GameTooltip:AddLine(L.TOOLTIP_SOURCE .. " " .. Panel.SourceText(d.source), 1, 1, 1, true)
+    local me = GH.OrderService and GH.OrderService.Me()
+    if me then
+      local wished = me and GH.store:IsWished(me, d.id)
+      GameTooltip:AddLine(wished and L.TOOLTIP_UNWISH_HINT or L.TOOLTIP_WISH_HINT, 0.5, 0.8, 1)
+    end
   else
     GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
     if not d.noOrderHint then
       GameTooltip:AddLine(L.TOOLTIP_ORDER_HINT, 0.5, 0.8, 1)
     end
+  end
+  local wishedBy = GH.store:WishedBy(d.id)
+  if #wishedBy > 0 then
+    GameTooltip:AddLine(L.TOOLTIP_WISHED_BY .. " " .. W.NameList(wishedBy, GH.db.chars, 6), 0.4, 0.8, 1, true)
   end
   GameTooltip:Show()
   showCompare()
@@ -607,6 +616,8 @@ function Panel.Create(parent)
         if not d.detail and not d.missing then
           Panel.HideTooltip()
           GH.UI.panels.orders.OpenNew(d.id)
+        elseif d.missing then
+          Panel.ToggleWish(d.id)
         end
         return
       end
@@ -774,10 +785,36 @@ local function fill(row, d)
   c.ilvl:SetText(d.ilvl and d.ilvl > 0 and tostring(d.ilvl) or "")
   c.prof:SetText(d.prof)
   if d.missing then
-    c.crafters:SetText("|cff888888" .. L.NOBODY_CAN .. "|r")
+    -- Wunschliste: wer sucht das Rezept?
+    local wished = GH.store:WishedBy(d.id)
+    if #wished > 0 then
+      c.crafters:SetText("|cff66ccff" .. string.format(L.WISHED_COUNT, #wished) .. "|r")
+    else
+      c.crafters:SetText("|cff888888" .. L.NOBODY_CAN .. "|r")
+    end
   else
     c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
   end
+end
+
+-- Fehlendes Rezept auf die eigene Wunschliste setzen oder herunternehmen; geht per Sync an die Gilde
+function Panel.ToggleWish(recipeId)
+  local me = GH.OrderService.Me()
+  if not me then
+    return nil
+  end
+  local now = GH.store:ToggleWish(me, recipeId)
+  if now ~= nil then
+    GH.Print(now and L.WISH_ADDED or L.WISH_REMOVED, GH.Catalog.RecipeName(recipeId, GH.db.recipeInfo or {}, nameOf))
+    if GH.Net and GH.Net.OwnDataChanged then
+      GH.Net.OwnDataChanged()
+    end
+  end
+  if GH.Tooltip and GH.Tooltip.Invalidate then
+    GH.Tooltip.Invalidate()
+  end
+  Panel.Refresh()
+  return now
 end
 
 function Panel.SetMode(mode)

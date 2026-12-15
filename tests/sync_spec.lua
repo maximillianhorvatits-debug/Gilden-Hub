@@ -27,7 +27,10 @@ local function newWorld()
     p.store = GH.Store.New(opts.db)
     p.reasm = GH.Protocol.Reassembler.New()
     p.changes = 0
+    p.orders = {}
     p.sync = GH.Sync.New({
+      orders = function() return p.orders end,
+      onOrder = function(order) return GH.Orders.Merge(p.orders, order) end,
       store = p.store,
       me = name,
       version = opts.version or "0.5.0",
@@ -262,5 +265,88 @@ describe("Sync", function()
     f.Alchemy = { s = 1, m = 75, l = 171, r = 9, i = {} }
     anna.sync:Receive("PROF", { o = "Bernd Test", c = "Anna Beispiel", r = rev, f = f })
     assert.are.equal(rev + 1, anna.store:GetChar("Anna Beispiel").dataRev)
+  end)
+
+  describe("Aufträge (M7)", function()
+    local function newOrder(p, requester, crafter, now)
+      return assert(p.GH.Orders.Create({ requester = requester, crafter = crafter, recipeId = 2661, quantity = 1 },
+        p.GH.Orders.MakeId(requester, 1), now))
+    end
+
+    it("Offline-Hersteller bekommt einen neuen Auftrag beim Login nach (nur eine Antwort)", function()
+      local w = newWorld()
+      local anna = w.add("Anna Beispiel", { rand = 0.1 })
+      local bernd = w.add("Bernd Test", { rand = 0.9 })
+      local pet = w.add("Pét Nat")
+      pet.online = false
+      local o = newOrder(anna, "Anna Beispiel", "Pét Nat", 10)
+      anna.orders[o.id] = o
+      anna.sync:SendOrder(o)
+      w.run(20)
+      assert.is_truthy(bernd.orders[o.id])
+      assert.is_nil(pet.orders[o.id])
+      pet.online = true
+      pet.sync:Hello()
+      w.run(100)
+      assert.are.equal("OFFEN", pet.orders[o.id].status)
+      assert.are.equal(1, w.count("OSUM"))
+      assert.are.equal(1, w.count("OREQ"))
+    end)
+
+    it("wer offline war, bekommt auch Neueres von anderen; Neueres von sich verteilt er", function()
+      local w = newWorld()
+      local anna = w.add("Anna Beispiel")
+      local pet = w.add("Pét Nat")
+      local o = newOrder(anna, "Anna Beispiel", "Pét Nat", 10)
+      anna.orders[o.id] = o
+      anna.sync:SendOrder(o)
+      w.run(20)
+      -- Pét nimmt an, während Anna offline ist
+      anna.online = false
+      local accepted = assert(pet.GH.Orders.Transition(pet.orders[o.id], "ANGENOMMEN", { actor = "Pét Nat", now = 30 }))
+      pet.orders[o.id] = accepted
+      pet.sync:SendOrder(accepted)
+      w.run(40)
+      assert.are.equal("OFFEN", anna.orders[o.id].status)
+      anna.online = true
+      anna.sync:Hello()
+      w.run(100)
+      assert.are.equal("ANGENOMMEN", anna.orders[o.id].status)
+      assert.are.equal(2, anna.orders[o.id].rev)
+    end)
+
+    it("gleicher Stand: keine Auftragsnachrichten; Fälschung per Weiterleitung wird abgelehnt", function()
+      local w = newWorld()
+      local anna = w.add("Anna Beispiel")
+      local pet = w.add("Pét Nat")
+      local o = newOrder(anna, "Anna Beispiel", "Pét Nat", 10)
+      anna.orders[o.id] = o
+      anna.sync:SendOrder(o)
+      w.run(20)
+      pet.sync:Hello()
+      w.run(60)
+      assert.are.equal(0, w.count("OSUM"))
+      -- Carla ist nicht beteiligt: weitergeleiteter Stand mit ihr als Bearbeiterin zählt nicht
+      local forged = assert(anna.GH.Orders.Transition(o, "ABGEBROCHEN", { actor = "Anna Beispiel", now = 50 }))
+      forged.updatedBy = "Carla Muster"
+      anna.sync:Send("ORDER", { o = "Carla Muster", d = forged, x = 1 })
+      w.run(80)
+      assert.are.equal("OFFEN", pet.orders[o.id].status)
+    end)
+
+    it("Prüfsumme hängt nicht von der Reihenfolge ab, alte abgeschlossene Aufträge fallen heraus", function()
+      local GH = helper.load()
+      assert(loadfile("GildenHub/Model/Sync.lua"))("GildenHub", GH)
+      local S = GH.Sync
+      local orders = {
+        ["A#1"] = { rev = 2, status = "OFFEN", updatedAt = 0 },
+        ["A#2"] = { rev = 5, status = "UEBERGEBEN", updatedAt = 0 },
+      }
+      local now = S.ORDER_WINDOW + 10
+      assert.are.same({ ["A#1"] = 2 }, S.OrderDigest(orders, now))
+      assert.are.same({ ["A#1"] = 2, ["A#2"] = 5 }, S.OrderDigest(orders, 100))
+      assert.are.equal(S.DigestHash({ a = 1, b = 2 }), S.DigestHash({ b = 2, a = 1 }))
+      assert.are_not.equal(S.DigestHash({ a = 1 }), S.DigestHash({ a = 2 }))
+    end)
   end)
 end)

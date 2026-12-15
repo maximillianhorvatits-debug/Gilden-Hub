@@ -33,6 +33,8 @@ Protocol.Types = {
   RECIPES = true,
   ORDER = true,
   ORDER_ACK = true,
+  OSUM = true, -- Auftragsstände (M7)
+  OREQ = true, -- Aufträge anfordern (M7)
 }
 
 -- ---------------------------------------------------------------------------

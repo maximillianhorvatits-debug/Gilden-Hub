@@ -8,7 +8,11 @@
 --   PROF  { o = Absender, c = Charakter, v = Addon-Version des Charakters,
 --           r = dataRev, f = { Berufe ... } }   -- Schnappschuss (Store:CharSnapshot)
 --   REQ   { o = Absender, c = Charakter }      -- bitte Daten von c schicken
---   ORDER { o = Absender, d = Auftrag }        -- Auftrag angelegt oder geändert (Model/Orders.lua)
+--   ORDER { o = Absender, d = Auftrag, x = 1 bei Weiterleitung }  -- Auftrag angelegt/geändert
+--   OSUM  { o = Absender, t = Ziel, d = { [Auftrags-ID] = rev } }  -- Auftragsstände (M7)
+--   OREQ  { o = Absender, i = { Auftrags-IDs } }                    -- bitte diese Aufträge schicken
+--   HELLO trägt zusätzlich oh = Prüfsumme der Auftragsstände (Fenster: nicht abgeschlossen
+--   oder in den letzten ORDER_WINDOW Sekunden geändert).
 --
 -- Regeln:
 --   * Jeder Charakter ist für seine Daten maßgeblich; höhere dataRev gewinnt.
@@ -20,6 +24,10 @@
 --     antwortet meist selbst).
 --   * Selbstheilung: Kennt ein anderer für mich eine höhere dataRev (z. B. nach
 --     gelöschten SavedVariables), hebe ich meine an und sende neu.
+--   * Aufträge (M7): Weicht oh im HELLO von meiner Prüfsumme ab, schicke ich nach einer
+--     Pause OSUM an den Absender (entfällt, wenn ein anderer schneller war). Der Absender
+--     vergleicht: Neueres von sich schickt er als ORDER, Fehlendes fordert er mit OREQ an.
+--     Weitergeleitete Aufträge (x = 1) prüft Orders.ValidateRemote; höhere rev gewinnt.
 
 local _, GH = ...
 GH = GH or {}
@@ -36,6 +44,11 @@ Sync.DELAY_RELAY_ONLINE = { 15, 30 } -- Besitzer ist online, er antwortet meist 
 Sync.DELAY_REQ = { 2, 6 }
 Sync.RESEND_GUARD = 20               -- gleichen Stand nicht öfter als alle n Sekunden
 Sync.MAX_KNOWN = 1000
+Sync.DELAY_OSUM = { 2, 8 }           -- Auftragsstände an jemanden, der sich meldet
+Sync.DELAY_ORDER_OWN = { 0.5, 2 }    -- eigene Aufträge nachliefern
+Sync.DELAY_ORDER_RELAY = { 2, 6 }    -- angeforderte Aufträge weiterleiten
+Sync.ORDER_WINDOW = 30 * 86400       -- abgeschlossene Aufträge so lange mit abgleichen
+Sync.MAX_OREQ = 50
 
 local function nameKey(name)
   return GH.NormalizeName and GH.NormalizeName(name) or name
@@ -56,6 +69,7 @@ function Sync.New(opts)
   self.isOnline = opts.isOnline or function() return false end
   self.onChange = opts.onChange or function() end
   self.onOrder = opts.onOrder or function() return false end
+  self.ordersFn = opts.orders -- function() -> Auftragstabelle (optional)
   self.lastSent = {} -- [Name] = { rev, time }
   self.stats = { sent = {}, received = {}, applied = 0, ignored = 0, errors = 0 }
   return self
@@ -94,6 +108,58 @@ end
 -- Senden
 ----------------------------------------------------------------------
 
+----------------------------------------------------------------------
+-- Auftragsstände (M7)
+----------------------------------------------------------------------
+
+local FINAL = { UEBERGEBEN = true, ABGEBROCHEN = true }
+
+-- { [id] = rev } aller Aufträge im Abgleichsfenster
+function Sync.OrderDigest(orders, now)
+  local out = {}
+  for id, o in pairs(orders or {}) do
+    if type(o) == "table" and type(o.rev) == "number" then
+      if not FINAL[o.status] or (o.updatedAt or 0) >= (now or 0) - Sync.ORDER_WINDOW then
+        out[id] = o.rev
+      end
+    end
+  end
+  return out
+end
+
+-- Prüfsumme eines Auftragsstands (unabhängig von der Reihenfolge)
+function Sync.DigestHash(digest)
+  local ids = {}
+  for id in pairs(digest) do ids[#ids + 1] = id end
+  table.sort(ids)
+  local parts = {}
+  for i, id in ipairs(ids) do parts[i] = id .. "=" .. digest[id] end
+  local s = table.concat(parts, ";")
+  return GH.Protocol and GH.Protocol.Checksum(s) or s
+end
+
+function Sync:Orders()
+  return self.ordersFn and self.ordersFn() or nil
+end
+
+function Sync:OrderHash()
+  local orders = self:Orders()
+  return orders and Sync.DigestHash(Sync.OrderDigest(orders, self.now())) or nil
+end
+
+-- Auftrag nach Pause senden (Weiterleitung); entfällt, wenn ihn vorher jemand anderes schickt
+function Sync:ScheduleOrder(id, range)
+  self.schedule("order:" .. id, between(self, range), function()
+    local orders = self:Orders()
+    local o = orders and orders[id]
+    if o then
+      local me = self:Me()
+      local relay = not (o.updatedBy and nameKey(o.updatedBy) == me)
+      self:Send("ORDER", { o = me, d = o, x = relay and 1 or nil })
+    end
+  end)
+end
+
 function Sync:Hello()
   local me = self:Me()
   if not me then
@@ -104,6 +170,7 @@ function Sync:Hello()
   c.addonVersion = self.version
   self:Send("HELLO", {
     o = me, p = Sync.PROTOCOL, v = self.version, r = c.dataRev or 0, k = self.store:KnownRevs(),
+    oh = self:OrderHash(),
   })
   return true
 end
@@ -164,6 +231,10 @@ function Sync:Receive(msgType, body)
     return self:OnReq(from, body)
   elseif msgType == "ORDER" then
     return self:OnOrder(from, body)
+  elseif msgType == "OSUM" then
+    return self:OnOsum(from, body)
+  elseif msgType == "OREQ" then
+    return self:OnOreq(from, body)
   end
   return false
 end
@@ -217,6 +288,14 @@ function Sync:OnHello(from, body)
         self:ScheduleChar(name, delay)
       end
     end
+  end
+  -- Aufträge: andere Prüfsumme -> meine Stände an den Absender (einer reicht)
+  local mineHash = self:OrderHash()
+  if mineHash and type(body.oh) == "string" and body.oh ~= mineHash then
+    self.schedule("osum:" .. from, between(self, Sync.DELAY_OSUM), function()
+      local orders = self:Orders()
+      self:Send("OSUM", { o = me, t = from, d = Sync.OrderDigest(orders, self.now()) })
+    end)
   end
   self.onChange(from)
   return true, n
@@ -279,13 +358,23 @@ function Sync:SendOrder(order)
   return false
 end
 
--- Auftrag empfangen. Nur wer die letzte Änderung gemacht hat, darf sie senden
--- (Weiterleiten für Offline-Mitglieder folgt in M7).
+-- Auftrag empfangen. Direkt darf ihn nur senden, wer die letzte Änderung gemacht hat;
+-- Weiterleitungen (x = 1) prüft Orders.ValidateRemote (Bearbeiter muss beteiligt sein).
 function Sync:OnOrder(from, body)
   local order = body.d
-  if type(order) ~= "table" or type(order.updatedBy) ~= "string" or nameKey(order.updatedBy) ~= from then
+  if type(order) ~= "table" or type(order.updatedBy) ~= "string" or type(order.id) ~= "string" then
     self.stats.errors = self.stats.errors + 1
     return false
+  end
+  if body.x == nil and nameKey(order.updatedBy) ~= from then
+    self.stats.errors = self.stats.errors + 1
+    return false
+  end
+  -- Hat jemand diesen Stand (oder einen neueren) verteilt, muss ich es nicht mehr
+  local orders = self:Orders()
+  local mine = orders and orders[order.id]
+  if not mine or (tonumber(order.rev) or 0) >= (mine.rev or 0) then
+    self.cancel("order:" .. order.id)
   end
   local ok = self.onOrder(order, from)
   if ok then
@@ -294,6 +383,58 @@ function Sync:OnOrder(from, body)
     self.stats.ignored = self.stats.ignored + 1
   end
   return ok
+end
+
+-- Auftragsstände eines anderen. Gilt mir: vergleichen, Neueres senden, Fehlendes anfordern.
+function Sync:OnOsum(_, body)
+  local target = type(body.t) == "string" and nameKey(body.t) or nil
+  local theirs = type(body.d) == "table" and body.d or nil
+  if not target or not theirs then
+    self.stats.errors = self.stats.errors + 1
+    return false
+  end
+  self.cancel("osum:" .. target) -- ein anderer hat schon geantwortet
+  local me = self:Me()
+  local orders = self:Orders()
+  if target ~= me or not orders then
+    return false
+  end
+  local want, pushed = {}, 0
+  for id, rev in pairs(theirs) do
+    local o = type(id) == "string" and orders[id]
+    if type(id) == "string" and type(rev) == "number" and (not o or (o.rev or 0) < rev) and #want < Sync.MAX_OREQ then
+      want[#want + 1] = id
+    end
+  end
+  for id, rev in pairs(Sync.OrderDigest(orders, self.now())) do
+    local t = tonumber(theirs[id])
+    if not t or t < rev then
+      pushed = pushed + 1
+      self:ScheduleOrder(id, Sync.DELAY_ORDER_OWN)
+    end
+  end
+  if #want > 0 then
+    table.sort(want)
+    self:Send("OREQ", { o = me, i = want })
+  end
+  return true, #want, pushed
+end
+
+-- Jemand möchte Aufträge: was ich habe, nach Pause weiterleiten
+function Sync:OnOreq(_, body)
+  local orders = self:Orders()
+  if type(body.i) ~= "table" or not orders then
+    return false
+  end
+  local n = 0
+  for i, id in ipairs(body.i) do
+    if i > Sync.MAX_OREQ then break end
+    if type(id) == "string" and orders[id] then
+      n = n + 1
+      self:ScheduleOrder(id, Sync.DELAY_ORDER_RELAY)
+    end
+  end
+  return n > 0, n
 end
 
 function Sync:OnReq(_, body)

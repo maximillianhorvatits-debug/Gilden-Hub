@@ -204,3 +204,36 @@ describe("Store:LocalizeProfessions", function()
     assert.are.equal(0, store:LocalizeProfessions({ [164] = "Schmiedekunst" }))
   end)
 end)
+
+describe("Store Wunschliste", function()
+
+  it("Wunsch an/aus erhöht dataRev und reist im Schnappschuss mit", function()
+    local s = Store.New()
+    local me = "Aria Sturmwind"
+    s:EnsureChar(me)
+    assert.is_true(s:ToggleWish(me, 2661))
+    assert.is_true(s:IsWished(me, 2661))
+    assert.equal(1, s:GetChar(me).dataRev)
+    local snap = s:CharSnapshot(me)
+    assert.same({ 2661 }, snap.w)
+    -- beim anderen ankommen
+    local other = Store.New()
+    assert.is_true(other:ApplyRemoteChar(me, snap))
+    assert.same({ me }, other:WishedBy(2661))
+    assert.same({ [2661] = 1 }, other:WishCounts())
+    -- wieder weg: neuer Stand ohne w
+    assert.is_false(s:ToggleWish(me, 2661))
+    snap = s:CharSnapshot(me)
+    assert.is_nil(snap.w)
+    assert.is_true(other:ApplyRemoteChar(me, snap))
+    assert.same({}, other:WishedBy(2661))
+  end)
+
+  it("prüft empfangene Wünsche", function()
+    assert.is_nil((Store.CleanSnapshot({ r = 1, f = {}, w = "x" })))
+    local many = {}
+    for i = 1, Store.SYNC_MAX_WISHES + 1 do many[i] = i end
+    assert.is_nil((Store.CleanSnapshot({ r = 1, f = {}, w = many })))
+    assert.same({ 3, 5 }, Store.CleanSnapshot({ r = 1, f = {}, w = { 5, 3, 3, "y" } }).w)
+  end)
+end)

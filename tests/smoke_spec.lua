@@ -451,6 +451,24 @@ describe("Addon lädt in Schein-Umgebung", function()
     panel.Refresh()
     assert.are.equal("0 Rezepte kann niemand in der Gilde", ns.UI.frame.status:GetText())
     panel.state.filter = ns.RecipeFilter.Defaults()
+    -- Wunschliste: Rechtsklick auf ein fehlendes Rezept
+    local wishId = missingRows[1].id
+    local revBefore = chars["Pét Nat"].dataRev
+    assert.is_true(panel.ToggleWish(wishId))
+    assert.are.same({ "Pét Nat" }, ns.store:WishedBy(wishId))
+    assert.are.equal(revBefore + 1, chars["Pét Nat"].dataRev)
+    -- Rezept-Gegenstand „Muster: <Rezeptname>“ zeigt im Tooltip, wer es sucht
+    local wishName = ns.Catalog.RecipeName(wishId, ns.db.recipeInfo, panel.NameOf)
+    local realGet, realInstant = ns.Items.Get, _G.C_Item.GetItemInfoInstant
+    ns.Items.Get = function(id) if id == 4242 then return { name = "Muster: " .. wishName } end return realGet(id) end
+    _G.C_Item.GetItemInfoInstant = function(id) return id, "", "", "", 1, id == 4242 and 9 or 15, 0 end
+    ns.Tooltip.Invalidate()
+    assert.are.equal(wishId, ns.Tooltip.WishedRecipeFor(4242))
+    assert.matches("Rezept gesucht von: ", ns.Tooltip.WishLineFor(4242), 1, true)
+    assert.is_nil(ns.Tooltip.WishedRecipeFor(900))
+    ns.Items.Get, _G.C_Item.GetItemInfoInstant = realGet, realInstant
+    assert.is_false(panel.ToggleWish(wishId))
+    assert.are.same({}, ns.store:WishedBy(wishId))
     before = #printed
     slash("debug missing")
     report = table.concat(printed, "\n", before + 1)
@@ -549,6 +567,32 @@ describe("Addon lädt in Schein-Umgebung", function()
     panel.ShowTooltip({}, dlg.results[1].data)
     panel.HideTooltip()
     dlg:Hide()
+
+    -- Einkaufsliste: eigener offener Auftrag, Besteller bringt Material (Rezept 2002 braucht 4x 900)
+    _G._bag900 = 1
+    local shopOrder = ns.OrderService.Create({ recipeId = 2002, quantity = 1, materials = "customer" })
+    local shop = op.ShoppingRows()
+    assert.are.same({ itemID = 900, need = 4, have = 1, missing = 3 },
+      { itemID = shop[1].shop.itemID, need = shop[1].shop.need, have = shop[1].shop.have, missing = shop[1].shop.missing })
+    op.state.view = "shopping"
+    op.Refresh()
+    _G._bag900 = 0
+    -- Login-Übersicht und Schalter
+    before = #printed
+    assert.is_true(ns.OrderService.LoginNotice())
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("1 warten auf dich", report, 1, true)
+    assert.matches("Einkaufsliste: 1 Materialien fehlen", report, 1, true)
+    slash("notice")
+    assert.is_false(ns.OrderService.NoticeEnabled())
+    slash("notice")
+    assert.is_true(ns.OrderService.NoticeEnabled())
+    -- abgeschlossene alte Aufträge werden aufgeräumt
+    ns.db.orders["Pét Nat#2"].updatedAt = 0
+    assert.are.equal(1, ns.OrderService.Prune())
+    assert.is_nil(ns.db.orders["Pét Nat#2"])
+    ns.OrderService.Transition(shopOrder.id, "ABGEBROCHEN")
+    op.state.view = "crafting"
 
     before = #printed
     slash("debug orders")

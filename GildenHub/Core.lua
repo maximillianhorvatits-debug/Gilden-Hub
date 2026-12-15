@@ -130,6 +130,9 @@ local function onLogin()
   if GH.Net and GH.Net.OnLogin then
     GH.Net.OnLogin()
   end
+  if GH.OrderService and GH.OrderService.OnLogin then
+    GH.OrderService.OnLogin()
+  end
   if GH.Items and GH.Items.OnLogin then
     GH.Items.OnLogin()
   end
@@ -242,6 +245,7 @@ local function printHelp()
   GH.Print(L.HELP_DEBUG_PRICES)
   GH.Print(L.HELP_DEBUG_ORDERS)
   GH.Print(L.HELP_SYNC)
+  GH.Print(L.HELP_NOTICE)
   GH.Print(L.HELP_MINIMAP)
   GH.Print(L.HELP_RESET)
   GH.Print(L.HELP_HELP)
@@ -276,6 +280,9 @@ local commands = {
     GH.Print(GH.Net.HelloNow() and L.SYNC_HELLO_SENT or L.SYNC_UNAVAILABLE)
   end,
   reset = function() GH.UI.ResetPosition() end,
+  notice = function()
+    GH.Print(GH.OrderService.ToggleNotice() and L.NOTICE_ON or L.NOTICE_OFF)
+  end,
 }
 
 function GH.HandleSlash(msg)

@@ -262,6 +262,9 @@ end
 
 local refreshPending = false
 local function onChange(name, body)
+  if body and body.w and GH.Tooltip and GH.Tooltip.Invalidate then
+    GH.Tooltip.Invalidate() -- Wunschliste eines anderen geändert
+  end
   -- Rezeptnamen und Gegenstände fremder Rezepte nachladen, Ansicht auffrischen
   if body and type(body.f) == "table" and GH.Professions and GH.Professions.CacheRemoteRecipes then
     for profName, p in pairs(body.f) do
@@ -303,6 +306,7 @@ function Net.OnLogin()
     isOnline = isOnline,
     onChange = onChange,
     onOrder = function(order) return GH.OrderService.OnRemote(order) end,
+    orders = function() return GH.db and GH.db.orders end,
   })
   if not Net.Available() then
     log("C_ChatInfo fehlt, kein Sync")
