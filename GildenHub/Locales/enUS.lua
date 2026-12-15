@@ -160,6 +160,7 @@ GH.locales.enUS = {
   STATUS_ORDERS = "Orders: %d to craft · %d ordered · %d open",
   HELP_DEBUG_ORDERS = "/gh debug orders - list all orders and possible actions",
   DETAIL_ORDER = "» Create order",
+  TOOLTIP_ORDER_HINT = "Right-click: create order",
   MODE_KNOWN = "Known",
   MODE_MISSING = "Missing",
   NOBODY_CAN = "Nobody in the guild",

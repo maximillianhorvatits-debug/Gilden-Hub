@@ -525,6 +525,31 @@ describe("Addon lädt in Schein-Umgebung", function()
     assert.are.equal("Pét Nat#2", second.id)
     assert.are.equal(5, ns.OrderService.Edit(second.id, { quantity = 5 }).quantity)
     assert.are.equal("ABGEBROCHEN", ns.OrderService.Transition(second.id, "ABGEBROCHEN").status)
+    -- Direktauftrag per Rechtsklick im Rezepte-Reiter: Dialog mit Rezept, Materialien Vorhanden / Benötigt
+    ns.UI.SelectTab("recipes")
+    local rrow = panel.BuildRows()[1]
+    _G._bag900 = 4
+    local dlg = op.OpenNew(rrow.id)
+    assert.are.equal("orders", ns.UI.activeTab)
+    assert.are.equal(rrow.id, dlg.fields.recipeId)
+    assert.are.equal(rrow.name, dlg.query)
+    assert.are.equal("Materialien für 1x (Vorhanden / Benötigt):", dlg.matHeader:GetText())
+    assert.matches("4 / 4", dlg.matLines[1]:GetText(), 1, true)
+    dlg.qty:SetText("3")
+    dlg.fields.quantity = 3
+    op.OnBagUpdate()
+    assert.matches("4 / 12", dlg.matLines[1]:GetText(), 1, true)
+    _G._bag900 = 12
+    onEvent(eventFrame, "BAG_UPDATE_DELAYED")
+    assert.matches("12 / 12", dlg.matLines[1]:GetText(), 1, true)
+    _G._bag900 = 0
+    -- Suchergebnisse und gewähltes Rezept zeigen den Tooltip des Rezepte-Reiters
+    assert.is_truthy(dlg.results[1].data and dlg.results[1].data.reagents)
+    assert.is_true(dlg.results[1].data.noOrderHint)
+    panel.ShowTooltip({}, dlg.results[1].data)
+    panel.HideTooltip()
+    dlg:Hide()
+
     before = #printed
     slash("debug orders")
     report = table.concat(printed, "\n", before + 1)

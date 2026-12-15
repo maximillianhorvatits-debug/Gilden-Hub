@@ -118,8 +118,11 @@ function Widgets.CreateTable(parent, columns, opts)
       end)
     end
     if opts.onClick then
-      row:SetScript("OnClick", function(self)
-        if self.data then opts.onClick(self, self.data) end
+      if opts.rightClick then
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+      end
+      row:SetScript("OnClick", function(self, button)
+        if self.data then opts.onClick(self, self.data, button) end
       end)
     end
     t.rows[i] = row

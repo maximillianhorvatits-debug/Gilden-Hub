@@ -106,23 +106,73 @@ local function itemForRecipe(recipeId)
   return nil
 end
 
+local function recipesPanel() return GH.UI.panels.recipes end
+
+-- Zeile wie im Rezepte-Reiter (Tooltip, Materialien); ohne Hinweis „Rechtsklick: Auftrag anlegen“
+local function recipeData(recipeId)
+  local r = recipeId and recipesPanel().RecipeData(recipeId)
+  if r then r.noOrderHint = true end
+  return r
+end
+
+local MAT_LINES = 6
+
+-- Materialien für die gewählte Menge: Vorhanden / Benötigt (Tascheninhalt, wie im Rezepte-Reiter)
+local function materialsRefresh(d, data, hidden)
+  local RF = GH.RecipeFilter
+  local crafts = RF.Crafts(d.fields.quantity, data and data.qty)
+  local _, list = RF.Materials(RF.Scale(data and data.reagents, crafts), GH.Items.BagCount)
+  if hidden or not data then
+    d.matHeader:SetText("")
+  elseif #list == 0 then
+    d.matHeader:SetText("|cff999999" .. L.TOOLTIP_NO_REAGENTS .. "|r")
+  else
+    local qty = math.max(1, tonumber(d.fields.quantity) or 1)
+    d.matHeader:SetText(string.format(L.DETAIL_REAGENTS_FOR, qty))
+  end
+  for i, line in ipairs(d.matLines) do
+    local m = not hidden and list[i]
+    line.itemID = m and m.itemID or nil
+    if m and i == MAT_LINES and #list > MAT_LINES then
+      line:SetText(string.format("      |cff999999+%d …|r", #list - MAT_LINES + 1))
+      line.itemID = nil
+      line:Show()
+    elseif m then
+      local it = GH.Items.Get(m.itemID)
+      local icon = it.icon and ("|T" .. it.icon .. ":14:14|t ") or ""
+      local color = m.ok and "|cff40ff40" or "|cffff4040"
+      line:SetText(string.format("      %s%s  %s%d / %d|r", icon, it.name or ("#" .. m.itemID), color, m.have, m.need))
+      line:Show()
+    else
+      line:Hide()
+    end
+  end
+end
+
 local function dialogRefresh()
   local d = dialog
   local f = d.fields
   local reassign = d.mode == "reassign"
-  d.recipeLabel:SetText(f.recipeId and (S().ItemText({ recipeId = f.recipeId, itemId = f.itemId })) or L.ORDER_PICK_RECIPE)
+  local data = recipeData(f.recipeId)
+  d.recipeData = data
+  local icon = data and data.icon and ("|T" .. data.icon .. ":16:16|t ") or ""
+  d.recipeLabel:SetText(f.recipeId and (icon .. S().ItemText({ recipeId = f.recipeId, itemId = f.itemId }))
+    or L.ORDER_PICK_RECIPE)
+  materialsRefresh(d, data, reassign)
   d.crafterButton:SetText(L.ORDER_CRAFTER .. ": " .. crafterLabel(f.crafter))
   d.matCustomer:SetChecked(f.materials ~= "crafter")
   d.matCrafter:SetChecked(f.materials == "crafter")
   -- Ergebnisliste der Rezeptsuche (nur Rezepte, die jemand in der Gilde kann)
   local rows = {}
   if not reassign then
-    rows = GH.Catalog.Search(GH.store, GH.db.recipeInfo or {}, GH.UI.panels.recipes.NameOf, { query = d.query or "" })
+    rows = GH.Catalog.Search(GH.store, GH.db.recipeInfo or {}, recipesPanel().NameOf, { query = d.query or "" })
   end
   for i, b in ipairs(d.results) do
     local r = rows[i]
     b.data = r
     if r then
+      recipesPanel().Enrich(r)
+      r.noOrderHint = true
       local mark = r.id == f.recipeId and "|cffffd100> |r" or ""
       b:SetText(string.format("%s%s |cff888888(%d)|r", mark, r.name, #r.crafters))
       b:Show()
@@ -139,7 +189,7 @@ end
 local function createDialog()
   local d = GH.UI.Style.TryFrame("Frame", "GildenHubOrderDialog", UIParent, { "BasicFrameTemplateWithInset" },
     "BackdropTemplate")
-  d:SetSize(380, 430)
+  d:SetSize(380, 560)
   d:SetPoint("CENTER")
   d:SetFrameStrata("DIALOG")
   d:EnableMouse(true)
@@ -182,17 +232,57 @@ local function createDialog()
         dialogRefresh()
       end
     end)
+    -- gleicher Tooltip wie im Rezepte-Reiter (Gegenstand, Materialien, AH-Preise, Hersteller)
+    b:SetScript("OnEnter", function(self)
+      if self.data then recipesPanel().ShowTooltip(self, self.data) end
+    end)
+    b:SetScript("OnLeave", function() recipesPanel().HideTooltip() end)
     d.results[i] = b
     d.editOnly[#d.editOnly + 1] = b
   end
 
+  -- Gewähltes Rezept (mit Tooltip) und seine Materialien
   local y = -228
-  d.recipeLabel = d:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  d.recipeLabel:SetPoint("TOPLEFT", 22, y)
-  d.recipeLabel:SetWidth(336)
-  d.recipeLabel:SetJustifyH("LEFT")
+  local label = CreateFrame("Button", nil, d)
+  label:SetSize(336, 18)
+  label:SetPoint("TOPLEFT", 20, y)
+  label:SetNormalFontObject("GameFontNormal")
+  label:SetText(" ")
+  label:GetFontString():SetPoint("LEFT", 2, 0)
+  label:GetFontString():SetJustifyH("LEFT")
+  label:SetScript("OnEnter", function(self)
+    if d.recipeData then recipesPanel().ShowTooltip(self, d.recipeData) end
+  end)
+  label:SetScript("OnLeave", function() recipesPanel().HideTooltip() end)
+  d.recipeLabel = label
 
-  y = y - 26
+  y = y - 20
+  d.matHeader = d:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  d.matHeader:SetPoint("TOPLEFT", 24, y)
+  d.matLines = {}
+  for i = 1, MAT_LINES do
+    local line = CreateFrame("Button", nil, d)
+    line:SetSize(330, 16)
+    line:SetPoint("TOPLEFT", 20, y - 2 - i * 16)
+    line:SetNormalFontObject("GameFontHighlightSmall")
+    line:SetText(" ")
+    line:GetFontString():SetPoint("LEFT", 0, 0)
+    line:GetFontString():SetJustifyH("LEFT")
+    line:SetScript("OnEnter", function(self)
+      if not self.itemID then return end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      if GameTooltip.SetItemByID then
+        GameTooltip:SetItemByID(self.itemID)
+      else
+        GameTooltip:SetHyperlink("item:" .. self.itemID)
+      end
+      GameTooltip:Show()
+    end)
+    line:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    d.matLines[i] = line
+  end
+
+  y = y - 2 - (MAT_LINES + 1) * 16 - 8
   local qtyLabel = d:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   qtyLabel:SetPoint("TOPLEFT", 22, y)
   qtyLabel:SetText(L.ORDER_QUANTITY)
@@ -202,7 +292,10 @@ local function createDialog()
   qty:SetAutoFocus(false)
   qty:SetNumeric(true)
   qty:SetMaxLetters(4)
-  qty:SetScript("OnTextChanged", function(self) d.fields.quantity = tonumber(self:GetText()) end)
+  qty:SetScript("OnTextChanged", function(self)
+    d.fields.quantity = tonumber(self:GetText())
+    if d:IsShown() then materialsRefresh(d, d.recipeData, d.mode == "reassign") end
+  end)
   qty:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
   d.qty = qty
   d.editOnly[#d.editOnly + 1] = qtyLabel
@@ -293,11 +386,33 @@ function Panel.OpenDialog(mode, order, recipeId)
   return d
 end
 
+-- Direktauftrag (Rezepte-Reiter): Rezept, Gegenstand, Menge = Ertrag je Herstellung, Suche = Rezeptname;
+-- kann genau ein anderer Charakter das Rezept, ist er schon als Hersteller gewählt.
 function Panel.OpenNew(recipeId)
   GH.UI.GetFrame():Show()
   GH.UI.SelectTab("orders")
   state.view = "requested"
-  return Panel.OpenDialog("new", nil, recipeId)
+  local d = Panel.OpenDialog("new", nil, recipeId)
+  local data = recipeData(recipeId)
+  if data then
+    d.fields.quantity = data.qty or 1
+    local choices = crafterChoices(recipeId)
+    if #choices == 2 then
+      d.fields.crafter = choices[2]
+    end
+    d.qty:SetText(tostring(d.fields.quantity))
+    d.search:SetText(data.name)
+    d.query = data.name
+  end
+  dialogRefresh()
+  return d
+end
+
+-- Tascheninhalt geändert (BAG_UPDATE_DELAYED): Materialzeilen im offenen Dialog neu zählen
+function Panel.OnBagUpdate()
+  if dialog and dialog:IsShown() then
+    materialsRefresh(dialog, dialog.recipeData, dialog.mode == "reassign")
+  end
 end
 
 function Panel.SubmitDialog()
@@ -371,11 +486,17 @@ end
 
 local function showTooltip(row, d)
   local o = d.order
-  GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-  if o.itemId and GameTooltip.SetItemByID then
-    GameTooltip:SetItemByID(o.itemId)
+  local data = recipeData(o.recipeId)
+  if data then
+    -- wie im Rezepte-Reiter, darunter die Auftragsdaten
+    recipesPanel().ShowTooltip(row, data)
   else
-    GameTooltip:AddLine(d.name)
+    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+    if o.itemId and GameTooltip.SetItemByID then
+      GameTooltip:SetItemByID(o.itemId)
+    else
+      GameTooltip:AddLine(d.name)
+    end
   end
   GameTooltip:AddLine(" ")
   GameTooltip:AddDoubleLine(L.ORDER_REQUESTER, o.requester, 1, 0.82, 0, 1, 1, 1)
@@ -418,6 +539,7 @@ function Panel.Create(parent)
   }, {
     x = NAV_WIDTH + 26, y = -30, numRows = 17,
     onEnter = showTooltip,
+    onLeave = function() recipesPanel().HideTooltip() end,
     onClick = function(_, d)
       state.selected = state.selected ~= d.id and d.id or nil
       Panel.Refresh()

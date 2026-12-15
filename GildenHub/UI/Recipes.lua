@@ -82,20 +82,39 @@ function Panel.BuildRows()
     rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
   end
   for _, row in ipairs(rows) do
-    local ri = info[row.id]
-    row.item = ri and ri.item or row.refItem
-    row.reagents = ri and ri.reagents or row.refReagents
-    row.qty = ri and ri.qty
-    if row.item then
-      local it = GH.Items.Get(row.item)
-      row.quality, row.ilvl, row.reqLevel = it.quality, it.ilvl, it.reqLevel
-      row.classID, row.icon, row.link = it.classID, it.icon, it.link
-      row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
-      row.canUse = GH.Items.CanUse(row.item)
-    end
-    row.hasMaterials = RF.Materials(row.reagents, GH.Items.BagCount)
+    Panel.Enrich(row)
   end
   return rows
+end
+
+-- Ergänzt eine Rezeptzeile { id, name, prof, crafters } um Gegenstand, Materialien und Item-Daten.
+-- Wird auch vom Auftragsdialog genutzt (gleicher Tooltip, gleiche Materialanzeige).
+function Panel.Enrich(row)
+  local ri = (GH.db.recipeInfo or {})[row.id]
+  row.item = ri and ri.item or row.refItem
+  row.reagents = ri and ri.reagents or row.refReagents
+  row.qty = ri and ri.qty
+  if row.item then
+    local it = GH.Items.Get(row.item)
+    row.quality, row.ilvl, row.reqLevel = it.quality, it.ilvl, it.reqLevel
+    row.classID, row.icon, row.link = it.classID, it.icon, it.link
+    row.subclassID, row.equipLoc = it.subclassID, it.equipLoc
+    row.canUse = GH.Items.CanUse(row.item)
+  end
+  row.hasMaterials = RF.Materials(row.reagents, GH.Items.BagCount)
+  return row
+end
+
+-- Vollständige Zeile für ein Rezept, das jemand in der Gilde kann (nil, wenn niemand)
+function Panel.RecipeData(recipeId)
+  local e = recipeId and GH.Catalog.Build(GH.store)[recipeId]
+  if not e then
+    return nil
+  end
+  return Panel.Enrich({
+    id = recipeId, prof = e.prof, crafters = e.crafters,
+    name = GH.Catalog.RecipeName(recipeId, GH.db.recipeInfo or {}, nameOf),
+  })
 end
 
 ----------------------------------------------------------------------
@@ -468,9 +487,19 @@ function Panel.ShowTooltip(row, d)
     GameTooltip:AddLine(L.TOOLTIP_SOURCE .. " " .. Panel.SourceText(d.source), 1, 1, 1, true)
   else
     GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+    if not d.noOrderHint then
+      GameTooltip:AddLine(L.TOOLTIP_ORDER_HINT, 0.5, 0.8, 1)
+    end
   end
   GameTooltip:Show()
   showCompare()
+end
+
+-- Gegenstück zu ShowTooltip für fremde Knöpfe (Auftragsdialog)
+function Panel.HideTooltip()
+  hovered = nil
+  hideCompare()
+  GameTooltip:Hide()
 end
 
 ----------------------------------------------------------------------
@@ -571,7 +600,16 @@ function Panel.Create(parent)
       Panel.Refresh()
     end,
     onEnter = Panel.ShowTooltip,
-    onClick = function(_, d)
+    rightClick = true,
+    onClick = function(_, d, button)
+      -- Rechtsklick auf ein Rezept, das jemand kann: direkt einen Auftrag anlegen
+      if button == "RightButton" then
+        if not d.detail and not d.missing then
+          Panel.HideTooltip()
+          GH.UI.panels.orders.OpenNew(d.id)
+        end
+        return
+      end
       Panel.ToggleDetail(d)
     end,
     onLeave = function()

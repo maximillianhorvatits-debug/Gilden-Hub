@@ -160,6 +160,7 @@ GH.locales.deDE = {
   STATUS_ORDERS = "Aufträge: %d herstellen · %d bestellt · %d offen",
   HELP_DEBUG_ORDERS = "/gh debug orders - alle Aufträge und mögliche Aktionen ausgeben",
   DETAIL_ORDER = "» Auftrag anlegen",
+  TOOLTIP_ORDER_HINT = "Rechtsklick: Auftrag anlegen",
   MODE_KNOWN = "Vorhanden",
   MODE_MISSING = "Fehlend",
   NOBODY_CAN = "Niemand in der Gilde",
