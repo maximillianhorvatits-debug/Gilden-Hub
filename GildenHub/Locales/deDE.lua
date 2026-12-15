@@ -46,4 +46,6 @@ GH.locales.deDE = {
   ROSTER_LOADING = "Gildenliste wird geladen ...",
   NO_MATCHES = "Kein Mitglied passt zu den Filtern.",
   STATUS_MEMBERS = "%d Mitglieder, %d online · %d von %d nutzen GildenHub",
+  HELP_DEBUG_PROF = "/gh debug prof - Rohdaten zu Berufen und Rezepten ausgeben",
+  RECIPES_SCANNED = "Rezepte gespeichert: %s, %d von %d gelernt.",
 }

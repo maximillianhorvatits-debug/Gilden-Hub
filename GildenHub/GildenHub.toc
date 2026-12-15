@@ -3,7 +3,7 @@
 ## Notes: Guild hub: characters, professions, recipes and crafting orders.
 ## Notes-deDE: Gildenübersicht: Charaktere, Berufe, Rezepte und Aufträge.
 ## Author: Max
-## Version: 0.1.0
+## Version: 0.2.0
 ## Category: Guild
 ## IconTexture: Interface\Icons\INV_Misc_Book_09
 ## AddonCompartmentFunc: GildenHub_OnAddonCompartmentClick
@@ -30,6 +30,7 @@ Model\MemberList.lua
 # Kern und Oberfläche
 Core.lua
 Scan\Roster.lua
+Scan\Professions.lua
 UI\Main.lua
 UI\Members.lua
 UI\Minimap.lua

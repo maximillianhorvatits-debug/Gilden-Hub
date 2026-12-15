@@ -6,6 +6,7 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 ## Stand
 - M0: Grundgerüst mit Fenster, `/gh debug`, Minimap-Button.
 - M1: Gildenliste. Der Mitglieder-Tab zeigt alle Mitglieder (auch offline, aus dem Cache in `GildenHubDB`), sortierbar per Klick auf die Spaltenköpfe und filterbar nach Name, online, Addon, Klasse und Rang.
+- M2: Eigene Berufe mit Skill werden beim Login gespeichert, gelernte Rezepte beim Öffnen des Berufsfensters (mit Teil-Scan-Schutz). Die Gesamtliste aller Rezepte eines Berufs (gelernt und ungelernt) wird als Grundlage für „fehlend“ gemerkt.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -15,6 +16,7 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 |---|---|
 | `/gh` | Fenster öffnen/schließen |
 | `/gh debug` | Client-Version, Locale, DB, Libs und verfügbare APIs ausgeben |
+| `/gh debug prof` | Rohdaten zu Berufen, offenem Berufsfenster, Rezepten und Scan-Log |
 | `/gh debug roster` | Rohdaten der Gildenliste (Namen mit Byte-Analyse, Ränge, zuletzt online) |
 | `/gh minimap` | Minimap-Button ein/aus |
 | `/gh reset` | Fensterposition zurücksetzen |
