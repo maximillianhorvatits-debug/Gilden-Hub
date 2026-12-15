@@ -11,6 +11,8 @@ GH = GH or {}
 local Store = {}
 Store.__index = Store
 GH.Store = Store
+GH.Model = GH.Model or {}
+GH.Model.Store = Store -- Alias für ältere Aufrufer (M0)
 
 Store.DB_VERSION = 1
 
@@ -26,7 +28,12 @@ end
 local function defaults()
   return {
     dbVersion = Store.DB_VERSION,
-    config = { officerRankIndex = 2, language = "auto", minimap = { hide = false } },
+    config = {
+      officerRankIndex = 2,
+      language = "auto",
+      minimap = { hide = false },
+      window = {},
+    },
     chars = {},
     orders = {},
     recipeCatalog = {},
@@ -49,27 +56,37 @@ local function fillDefaults(target, source)
   end
 end
 
--- Migrationen: Migrations[n] hebt eine DB von Version n-1 auf n.
--- Version 1 ist die erste; künftige Schritte hier eintragen statt Daten zu verwerfen.
-Store.Migrations = {}
+-- Migrationen: Migrations[n] hebt eine DB von Version n-1 auf n und gibt sie
+-- zurück (oder nil, dann gilt die übergebene Tabelle). Ältere Stände ohne
+-- dbVersion gelten als Version 0. Künftige Schritte hier eintragen statt Daten
+-- zu verwerfen.
+Store.Migrations = {
+  [1] = function(db)
+    -- Version 0 hatte noch keine Daten.
+    return db
+  end,
+}
+Store.migrations = Store.Migrations -- Alias (M0)
 
--- Initialisiert/migriert die SavedVariable. Gibt die (ggf. neue) Tabelle zurück.
+-- Initialisiert/migriert die SavedVariable. Gibt die (ggf. neue) Tabelle zurück,
+-- bei Daten einer neueren Addon-Version zusätzlich "newer".
 function Store.Init(db)
   if type(db) ~= "table" then
-    return defaults()
+    db = {}
   end
   local version = tonumber(db.dbVersion) or 0
   if version > Store.DB_VERSION then
-    -- Neuere DB von einer späteren Addon-Version: nicht anfassen, nur ergänzen.
+    -- Neuere DB von einer späteren Addon-Version: nicht verwerfen, nur ergänzen.
     fillDefaults(db, defaults())
     db.dbVersion = version
-    return db
+    return db, "newer"
   end
   for v = version + 1, Store.DB_VERSION do
     local step = Store.Migrations[v]
     if step then
-      step(db)
+      db = step(db) or db
     end
+    db.dbVersion = v
   end
   fillDefaults(db, defaults())
   db.dbVersion = Store.DB_VERSION
