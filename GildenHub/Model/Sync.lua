@@ -64,6 +64,17 @@ function Sync:Me()
   return me and nameKey(me) or nil
 end
 
+-- Vergleichsform eines Schnappschusses: Berufe nach Skill-Line statt Name, weil andere Clients
+-- die Berufe in ihrer Sprache benennen (gleicher Inhalt soll als gleich gelten)
+local function canonical(f)
+  local out = {}
+  for name, p in pairs(f or {}) do
+    out[p.l and ("#" .. p.l) or name] = { p.s, p.m, p.r, p.i }
+  end
+  return out
+end
+Sync.Canonical = canonical
+
 local function count(t, key)
   t[key] = (t[key] or 0) + 1
 end
@@ -223,7 +234,7 @@ function Sync:OnProf(_, body)
     local differs = rev > mine
     if rev == mine and snap and GH.Protocol then
       local clean = GH.Store.CleanSnapshot(body)
-      differs = not clean or GH.Protocol.Serialize(clean.f) ~= GH.Protocol.Serialize(snap.f)
+      differs = not clean or GH.Protocol.Serialize(canonical(clean.f)) ~= GH.Protocol.Serialize(canonical(snap.f))
     end
     if differs then
       store:BumpOwnRev(me, rev)

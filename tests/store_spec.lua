@@ -186,3 +186,21 @@ describe("Store:SetOwnProfession skillLine", function()
     assert.is_false(store:SetOwnProfession("Pét Nat", "Alchemie", { skill = 1, max = 75, skillLine = 171 }))
   end)
 end)
+
+describe("Store:LocalizeProfessions", function()
+  it("benennt Berufe anderssprachiger Clients per Skill-Line um", function()
+    local ns = require("tests.helper").load()
+    local store = ns.Store.New(nil)
+    store:ApplyRemoteChar("Amphé Térriné", { r = 3, f = {
+      Blacksmithing = { s = 100, m = 150, l = 164, r = 2, i = { 2661 } },
+      Unbekannt = { s = 1, m = 75, r = 1, i = {} },
+    } })
+    local c = store:GetChar("Amphé Térriné")
+    c.professions.Schmiedekunst = { skill = 1, max = 75, skillLine = 164, rev = 1, recipes = {} } -- älterer Stand
+    assert.are.equal(1, store:LocalizeProfessions({ [164] = "Schmiedekunst" }))
+    assert.is_nil(c.professions.Blacksmithing)
+    assert.are.equal(100, c.professions.Schmiedekunst.skill) -- höhere rev gewinnt
+    assert.is_truthy(c.professions.Unbekannt)
+    assert.are.equal(0, store:LocalizeProfessions({ [164] = "Schmiedekunst" }))
+  end)
+end)

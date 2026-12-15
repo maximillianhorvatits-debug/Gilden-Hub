@@ -267,10 +267,26 @@ end
 -- Referenzquelle "data" (Model/Reference.lua): mitgelieferte Rezeptliste Data/Recipes.lua
 if GH.Reference then
   GH.Reference.Register("data", function()
-    local lang = GH.lang or (type(GetLocale) == "function" and GetLocale()) or "enUS"
-    local names = GH.Reference.ProfessionNames(GH.store.db.chars, lang)
-    return GH.Reference.FromData(GH.RecipeData and GH.RecipeData.recipes, names)
+    return GH.Reference.FromData(GH.RecipeData and GH.RecipeData.recipes, Professions.LocalNames())
   end)
+  GH.Reference.Register("known", function()
+    return GH.Reference.FromChars(GH.store.db.chars)
+  end)
+end
+
+-- Berufsnamen je Skill-Line in der Sprache dieses Clients
+function Professions.LocalNames()
+  local lang = type(GetLocale) == "function" and GetLocale() or "enUS"
+  local me = Professions.OwnName()
+  return GH.Reference.ProfessionNames(me and GH.store:GetChar(me), lang)
+end
+
+-- Berufe aller (oder eines) Charaktere auf lokale Namen bringen (fremdsprachige Clients)
+function Professions.Localize(onlyChar)
+  if GH.Reference and GH.store then
+    return GH.store:LocalizeProfessions(Professions.LocalNames(), onlyChar)
+  end
+  return 0
 end
 
 -- /gh debug missing: Referenzliste je Beruf (Referenz, Gilde kann, fehlend)
@@ -389,6 +405,11 @@ end
 
 function Professions.OnLogin()
   Professions.ScanSkills()
+  -- Daten anderssprachiger Mitglieder (aus älteren Versionen) auf lokale Berufsnamen bringen
+  local n = Professions.Localize()
+  if n > 0 then
+    log("%d Berufe auf lokale Namen umbenannt", n)
+  end
   GH.RegisterEvent("SKILL_LINES_CHANGED", function() Professions.ScanSkills() end)
   for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
     GH.RegisterEvent(ev, scheduleRecipeScan)

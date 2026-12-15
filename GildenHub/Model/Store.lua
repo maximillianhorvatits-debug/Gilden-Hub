@@ -445,6 +445,34 @@ function Store:ApplyRemoteChar(name, data, extra)
   return true
 end
 
+-- Berufsnamen auf die eigene Sprache bringen: names = { [SkillLine] = lokaler Name }.
+-- Berufe ohne Skill-Line bleiben wie sie sind. Gibt es den Zielnamen schon, gewinnt die höhere rev.
+-- Rückgabe: Anzahl umbenannter Berufe
+function Store:LocalizeProfessions(names, onlyChar)
+  local renamed = 0
+  for key, c in pairs(self.db.chars) do
+    if not onlyChar or key == onlyChar then
+      local profs = c.professions or {}
+      local moves = {}
+      for name, p in pairs(profs) do
+        local target = type(p) == "table" and p.skillLine and names[p.skillLine]
+        if target and target ~= name then
+          moves[#moves + 1] = { from = name, to = target }
+        end
+      end
+      for _, m in ipairs(moves) do
+        local p, existing = profs[m.from], profs[m.to]
+        profs[m.from] = nil
+        if not existing or (existing.rev or 0) < (p.rev or 0) then
+          profs[m.to] = p
+        end
+        renamed = renamed + 1
+      end
+    end
+  end
+  return renamed
+end
+
 -- Datenstände aller Charaktere mit Addon-Daten: { [Name] = dataRev }
 function Store:KnownRevs()
   local out = {}

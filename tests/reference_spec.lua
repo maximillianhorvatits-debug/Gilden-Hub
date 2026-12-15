@@ -43,7 +43,7 @@ describe("Reference", function()
   end)
 
   it("liest die mitgelieferte Liste und benennt Berufe wie im Spiel", function()
-    local names = R.ProfessionNames({ ["Pét Nat"] = { professions = { Lederverarbeitung = { skillLine = 165 } } } }, "enUS")
+    local names = R.ProfessionNames({ professions = { Lederverarbeitung = { skillLine = 165 } } }, "enUS")
     assert.are.equal("Lederverarbeitung", names[165]) -- Name aus dem Spiel gewinnt
     assert.are.equal("Cooking", names[185])
     local ref = R.FromData({ [165] = { [2149] = { 1, 2302, "ta", { 2318, 2, 2320, 1 } }, [9] = { 0, 0, "", {} } } }, names)
@@ -52,6 +52,13 @@ describe("Reference", function()
     assert.are.equal(2302, e.item)
     assert.are.equal("ta", e.source)
     assert.is_nil(ref.Lederverarbeitung[9].reqSkill)
+  end)
+
+  it("Berufsnamen: Client-Sprache, eigener Charakter gewinnt, bekannte Rezepte zählen zur Referenz", function()
+    local names = R.ProfessionNames(nil, "deDE")
+    assert.are.equal("Schmiedekunst", names[164])
+    local known = R.FromChars({ A = { professions = { Schmiedekunst = { recipes = { 5, 6 } } } } })
+    assert.are.same({ [5] = true, [6] = true }, known.Schmiedekunst)
   end)
 
   it("mitgelieferte Daten sind gültig", function()

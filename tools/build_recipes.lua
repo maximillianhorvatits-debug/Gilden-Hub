@@ -3,10 +3,11 @@
 --   lua5.1 tools/build_recipes.lua <Pfad zu ProfessionDB/Data/Forever/_core> <Versionstext> > GildenHub/Data/Recipes.lua
 -- Die Dateien werden in einer Sandbox geladen: nur Tabellen, keine Spiel-API.
 --
--- Aufgenommen wird ein Rezept, wenn es nicht als „nie eingeführt“ markiert ist und eine
--- bekannte Quelle hat (Lehrer, Händler, Quest, Behälter, Beute) oder automatisch gelernt
--- wird. Berufe ganz ohne Quellenangaben (z. B. Lager-Rezepte bei Kürschnerei) werden mit
--- allen nicht versteckten Rezepten übernommen.
+-- Aufgenommen wird ein Rezept, wenn es nicht als „nie eingeführt“ markiert ist und
+--   * eine bekannte Quelle hat (Lehrer, Händler, Quest, Behälter, Beute) oder automatisch gelernt wird, oder
+--   * eine Forever-eigene ID hat (>= 1.000.000). Für diese gibt es meist keine Quellendaten, im Spiel
+--     wurden sie aber gelernt (z. B. „Lederstulpen des Schleichers“, Lager-Rezepte).
+-- Klassische IDs ohne Quelle bleiben draußen (meist spätere Erweiterungen, nie in Forever).
 
 local dir, version = arg[1], arg[2] or "?"
 assert(dir, "Pfad zu Data/Forever/_core fehlt")
@@ -88,13 +89,9 @@ w("  recipes = {")
 local total = 0
 for _, prof in ipairs(profs) do
   local t = D.core[prof]
-  local anySource = false
-  for id in pairs(t) do
-    if D.sources[id] or (D.acquire[id] or 0) > 0 then anySource = true break end
-  end
   local ids = {}
   for id in pairs(t) do
-    if not D.hidden[id] and (not anySource or D.sources[id] or (D.acquire[id] or 0) > 0) then
+    if not D.hidden[id] and (id >= 1000000 or D.sources[id] or (D.acquire[id] or 0) > 0) then
       ids[#ids + 1] = id
     end
   end

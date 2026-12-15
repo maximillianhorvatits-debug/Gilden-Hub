@@ -247,4 +247,20 @@ describe("Sync", function()
     assert.are.equal(1, w.count("REQ", "Anna Beispiel"))
     assert.is_true(pet.store:Knows("Anna Beispiel", 2330))
   end)
+
+  it("gleicher Inhalt mit anderssprachigen Berufsnamen gilt nicht als Abweichung", function()
+    local w = newWorld()
+    local anna = w.add("Anna Beispiel")
+    learn(anna, "Alchemie", 120, { 2330 })
+    anna.store:GetChar("Anna Beispiel").professions.Alchemie.skillLine = 171
+    local snap = anna.store:CharSnapshot("Anna Beispiel")
+    local rev = snap.r
+    local f = { Alchemy = snap.f.Alchemie }
+    anna.sync:Receive("PROF", { o = "Bernd Test", c = "Anna Beispiel", r = rev, f = f })
+    assert.are.equal(rev, anna.store:GetChar("Anna Beispiel").dataRev)
+    -- anderer Inhalt bei gleicher rev: Revision anheben
+    f.Alchemy = { s = 1, m = 75, l = 171, r = 9, i = {} }
+    anna.sync:Receive("PROF", { o = "Bernd Test", c = "Anna Beispiel", r = rev, f = f })
+    assert.are.equal(rev + 1, anna.store:GetChar("Anna Beispiel").dataRev)
+  end)
 end)

@@ -93,17 +93,31 @@ Reference.NAMES = {
   [393] = { deDE = "Kürschnerei", enUS = "Skinning" },
 }
 
--- Name eines Berufs zur Skill-Line: zuerst wie im Spiel gespeichert (chars[*].professions[*].skillLine),
--- sonst aus NAMES in der Sprache lang (deDE, sonst Englisch).
-function Reference.ProfessionNames(chars, lang)
+-- Lokaler Name eines Berufs je Skill-Line. Andere Spieler können einen anderssprachigen Client haben
+-- (z. B. „Blacksmithing“ statt „Schmiedekunst“), deshalb zählt die Skill-Line, nicht der Name.
+-- Reihenfolge: eigener Charakter (Name aus dem Spiel) > NAMES in der Client-Sprache.
+function Reference.ProfessionNames(ownChar, lang)
   local out = {}
   for skillLine, n in pairs(Reference.NAMES) do
     out[skillLine] = (lang == "deDE" and n.deDE) or n.enUS
   end
+  for name, p in pairs(ownChar and ownChar.professions or {}) do
+    if type(p) == "table" and p.skillLine then
+      out[p.skillLine] = name
+    end
+  end
+  return out
+end
+
+-- Quelle "known": alles, was jemand in der Gilde gelernt hat, ist sicher ein echtes Rezept
+function Reference.FromChars(chars)
+  local out = {}
   for _, c in pairs(chars or {}) do
-    for name, p in pairs(c.professions or {}) do
-      if type(p) == "table" and p.skillLine then
-        out[p.skillLine] = name
+    for prof, p in pairs(c.professions or {}) do
+      local set = out[prof] or {}
+      out[prof] = set
+      for _, id in ipairs(p.recipes or {}) do
+        set[id] = true
       end
     end
   end
