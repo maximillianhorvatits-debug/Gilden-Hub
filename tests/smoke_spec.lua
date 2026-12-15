@@ -84,11 +84,12 @@ describe("Addon lädt in Schein-Umgebung", function()
       C_Timer = { After = function(_, fn) fn() end },
       C_GuildInfo = { GuildRoster = function() _G._rosterRequests = (_G._rosterRequests or 0) + 1 end },
       GetGuildInfo = function() return "Die Testgilde" end,
-      GetNumGuildMembers = function() return 3, 1 end,
+      GetNumGuildMembers = function() return 4, 2 end,
       GetGuildRosterInfo = function(i)
         local r = ({
           { "Anna Beispiel", "Gildenmeister", 0, 60, "Magierin", "Sturmwind", "Alchemie 300", "", true, 0, "MAGE" },
           { "Bernd von Testhausen", "Offizier", 1, 42, "Krieger", "", "", "", false, 0, "WARRIOR" },
+          { "Pét Nat", "Offizier", 1, 57, "Jäger", "Orgrimmar", "", "", true, 0, "HUNTER" },
           { "Carla Muster", "Mitglied", 4, 12, "Priesterin", "", "", "", false, 0, "PRIEST" },
         })[i]
         return unpack(r)
@@ -120,6 +121,12 @@ describe("Addon lädt in Schein-Umgebung", function()
           return ids
         end,
         GetRecipeInfo = function(id) return { recipeID = id, name = "R" .. id, learned = id % 2 == 0 } end,
+        GetRecipeSchematic = function(id) return { recipeID = id, outputItemID = 5000 + id } end,
+      },
+      C_Spell = { GetSpellName = function(id) return "Spell" .. id end },
+      Enum = { TooltipDataType = { Item = 0 } },
+      TooltipDataProcessor = {
+        AddTooltipPostCall = function(_, fn) _G._tooltipFn = fn end,
       },
     }
     for k, v in pairs(G) do
@@ -133,7 +140,7 @@ describe("Addon lädt in Schein-Umgebung", function()
       _G[k] = v or nil
     end
     _G.LibStub, _G.GildenHub, _G.GildenHubDB, _G._rosterRequests = nil, nil, nil, nil
-    _G._tsOpen, _G._tsLinked, _G._tsCount = nil, nil, nil
+    _G._tsOpen, _G._tsLinked, _G._tsCount, _G._tooltipFn = nil, nil, nil, nil
   end)
 
   it("lädt alle Dateien, initialisiert die DB und reagiert auf Befehle", function()
@@ -201,7 +208,7 @@ describe("Addon lädt in Schein-Umgebung", function()
     -- Mitglieder-Tab zeigt die Zeilen
     local rows = ns.UI.panels.members
     assert.are.equal("members", ns.UI.activeTab)
-    assert.are.equal("3 Mitglieder, 1 online · 0 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
+    assert.are.equal("4 Mitglieder, 2 online · 1 von 4 nutzen GildenHub", ns.UI.frame.status:GetText())
     rows.state.sortKey = "lastSeen"
     rows.Refresh()
     local firstRow = ns.UI.frame.contents.members -- Inhalte sind gebaut
@@ -212,7 +219,7 @@ describe("Addon lädt in Schein-Umgebung", function()
     slash("debug roster")
     report = table.concat(printed, "\n", before + 1)
     assert.matches('"Bernd von Testhausen"', report)
-    assert.matches("Gespeichert: 3 Mitglieder, 1 online", report)
+    assert.matches("Gespeichert: 4 Mitglieder, 2 online", report)
 
     -- M2: Berufe beim Login gespeichert, eigener Name aus UnitFullName
     local me = chars["Pét Nat"]
@@ -254,10 +261,30 @@ describe("Addon lädt in Schein-Umgebung", function()
     assert.matches("GetAllRecipeIDs: 20 gesamt, 10 gelernt", report)
     assert.matches("Gespeichert: Alchemie", report)
 
+    -- M3: Namens-Cache, Tabs, Suche, Tooltip
+    assert.are.equal("R2002", ns.db.recipeInfo[2002].name)
+    assert.are.equal(7002, ns.db.recipeInfo[2002].item)
+    ns.UI.SelectTab("professions")
+    assert.matches("Berufe in der Gilde", ns.UI.frame.status:GetText())
+    ns.UI.SelectTab("recipes")
+    assert.matches("Rezepte gefunden", ns.UI.frame.status:GetText())
+    ns.UI.panels.recipes.state.query = "r2004"
+    ns.UI.panels.recipes.Refresh()
+    assert.are.equal("1 Rezepte gefunden", ns.UI.frame.status:GetText())
+    local added
+    local tip = { AddLine = function(_, text) added = text end }
+    _G.GameTooltip = tip
+    _G._tooltipFn(tip, { id = 7004 })
+    assert.matches("Herstellbar von:.*Pét Nat", added)
+    added = nil
+    _G._tooltipFn(tip, { id = 1 })
+    assert.is_nil(added)
+    ns.UI.SelectTab("members")
+
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet
-    _G.GetNumGuildMembers = function() return 2, 1 end
+    _G.GetNumGuildMembers = function() return 3, 2 end
     onEvent(eventFrame, "GUILD_ROSTER_UPDATE")
     assert.is_false(chars["Carla Muster"].inGuild)
-    assert.are.equal("2 Mitglieder, 1 online · 0 von 2 nutzen GildenHub", ns.UI.frame.status:GetText())
+    assert.are.equal("3 Mitglieder, 2 online · 1 von 3 nutzen GildenHub", ns.UI.frame.status:GetText())
   end)
 end)

@@ -224,12 +224,28 @@ function Members.Create(parent)
       cx = cx + col.width
     end
     row:SetScript("OnEnter", function(self)
-      if self.data and self.data.note and self.data.note ~= "" then
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine(self.data.name)
-        GameTooltip:AddLine(self.data.note, 1, 1, 1, true)
-        GameTooltip:Show()
+      local d = self.data
+      if not d then
+        return
       end
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:AddLine(d.name)
+      if d.note and d.note ~= "" then
+        GameTooltip:AddLine(d.note, 1, 1, 1, true)
+      end
+      local c = GH.db.chars[d.name]
+      local profs = {}
+      for name, p in pairs(c and c.professions or {}) do
+        profs[#profs + 1] = { name = name, p = p }
+      end
+      table.sort(profs, function(a, b) return a.name < b.name end)
+      if #profs == 0 then
+        GameTooltip:AddLine(d.hasAddon and L.NO_PROFESSIONS or L.NO_ADDON_DATA, 0.7, 0.7, 0.7, true)
+      end
+      for _, e in ipairs(profs) do
+        GameTooltip:AddDoubleLine(e.name, string.format("%d / %d", e.p.skill or 0, e.p.max or 0), 1, 0.82, 0, 1, 1, 1)
+      end
+      GameTooltip:Show()
     end)
     row:SetScript("OnLeave", function() GameTooltip:Hide() end)
     ui.rows[i] = row

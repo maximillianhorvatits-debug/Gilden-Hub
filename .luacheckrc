@@ -16,6 +16,7 @@ read_globals = {
   "C_Timer", "GetServerTime", "time", "UnitName", "UnitFullName", "GetRealmName",
   "C_ClassColor", "LOCALIZED_CLASS_NAMES_MALE", "GameTooltip",
   "GetProfessions", "GetProfessionInfo", "C_TradeSkillUI", "date",
+  "C_Spell", "TooltipDataProcessor", "Enum", "ItemRefTooltip",
 }
 
 files["tests/**"] = { std = "+busted" }

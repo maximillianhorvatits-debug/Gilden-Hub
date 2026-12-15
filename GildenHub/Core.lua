@@ -127,6 +127,9 @@ local function onLogin()
   if GH.Professions and GH.Professions.OnLogin then
     GH.Professions.OnLogin()
   end
+  if GH.Tooltip and GH.Tooltip.Init then
+    GH.Tooltip.Init()
+  end
 end
 GH.RegisterEvent("PLAYER_LOGIN", onLogin)
 

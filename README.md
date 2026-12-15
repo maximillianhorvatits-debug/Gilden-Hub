@@ -7,6 +7,7 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 - M0: Grundgerüst mit Fenster, `/gh debug`, Minimap-Button.
 - M1: Gildenliste. Der Mitglieder-Tab zeigt alle Mitglieder (auch offline, aus dem Cache in `GildenHubDB`), sortierbar per Klick auf die Spaltenköpfe und filterbar nach Name, online, Addon, Klasse und Rang.
 - M2: Eigene Berufe mit Skill werden beim Login gespeichert, gelernte Rezepte beim Öffnen des Berufsfensters (mit Teil-Scan-Schutz). Die Gesamtliste aller Rezepte eines Berufs (gelernt und ungelernt) wird als Grundlage für „fehlend“ gemerkt.
+- M3: Tab „Berufe“ (Charaktere je Beruf nach Skill), Tab „Rezepte“ mit Suche „Wer kann X?“ nach Rezept oder Charakter und Berufsfilter, Item-Tooltip „Herstellbar von“, Berufe im Tooltip der Mitgliederliste. Rezeptnamen und hergestellte Gegenstände werden beim Scan in `GildenHubDB.recipeInfo` gemerkt.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
