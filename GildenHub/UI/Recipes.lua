@@ -15,7 +15,7 @@ local NAV_WIDTH = 150
 local NAV_SLOTS = 18
 local NAV_HEIGHT = 21
 
-local state = { query = "", filter = RF.Defaults(), navOffset = 0 }
+local state = { query = "", filter = RF.Defaults(), navOffset = 0, mode = "known" }
 Panel.state = state
 local ui = {}
 
@@ -36,13 +36,55 @@ end
 ----------------------------------------------------------------------
 
 -- Alle Rezepte der Gilde passend zur Suche, angereichert mit Gegenstandsdaten
+-- Fehlende Rezepte: Referenzliste minus Gildenkatalog, gefiltert nach der Suche
+-- Quellen-Kürzel (t v q c d a) in lesbaren Text
+local SOURCE_KINDS = { "t", "v", "q", "c", "d", "a" }
+Panel.SOURCE_KINDS = SOURCE_KINDS
+function Panel.SourceText(source)
+  if not source or source == "" then
+    return L.SOURCE_UNKNOWN
+  end
+  local parts = {}
+  for _, k in ipairs(SOURCE_KINDS) do
+    if source:find(k, 1, true) then
+      parts[#parts + 1] = L["SOURCE_" .. k]
+    end
+  end
+  local text = table.concat(parts, ", ")
+  if source ~= "v" then
+    text = text .. " |cff888888" .. L.SOURCE_UNCONFIRMED .. "|r"
+  end
+  return text
+end
+
+function Panel.MissingRows(query)
+  local info = GH.db.recipeInfo or {}
+  local reference = GH.Reference.Merge()
+  local catalog = GH.store:BuildCatalog()
+  local q = string.lower(query or "")
+  local rows = {}
+  for _, m in ipairs(GH.Reference.Missing(reference, catalog)) do
+    local name = GH.Catalog.RecipeName(m.id, info, nameOf)
+    if q == "" or string.lower(name):find(q, 1, true) then
+      rows[#rows + 1] = { id = m.id, name = name, prof = m.prof, crafters = {}, missing = true,
+        reqSkill = m.reqSkill, source = m.source, refItem = m.item, refReagents = m.reagents }
+    end
+  end
+  return rows
+end
+
 function Panel.BuildRows()
   local info = GH.db.recipeInfo or {}
-  local rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
+  local rows
+  if state.mode == "missing" then
+    rows = Panel.MissingRows(state.query)
+  else
+    rows = GH.Catalog.Search(GH.store, info, nameOf, { query = state.query })
+  end
   for _, row in ipairs(rows) do
     local ri = info[row.id]
-    row.item = ri and ri.item
-    row.reagents = ri and ri.reagents
+    row.item = ri and ri.item or row.refItem
+    row.reagents = ri and ri.reagents or row.refReagents
     row.qty = ri and ri.qty
     if row.item then
       local it = GH.Items.Get(row.item)
@@ -240,7 +282,7 @@ end
 
 local function createFilterMenu(parent, anchor)
   local m = CreateFrame("Frame", "GildenHubRecipeFilterMenu", parent, "BackdropTemplate")
-  m:SetSize(220, 284)
+  m:SetSize(220, 284 + 52 + 22 * 7)
   m:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
   m:SetFrameStrata("DIALOG")
   m:SetBackdrop(GH.UI.BACKDROP)
@@ -284,6 +326,41 @@ local function createFilterMenu(parent, anchor)
   end)
   m.materials:SetPoint("TOPLEFT", 10, y)
 
+  -- Nur für „Fehlend“: benötigte Fertigkeit und Quelle
+  y = y - 28
+  local sTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  sTitle:SetPoint("TOPLEFT", 12, y)
+  sTitle:SetText(L.FILTER_SKILL_RANGE)
+  y = y - 20
+  m.minSkill = levelBox(m, function(v)
+    state.filter.minSkill = v
+    Panel.Refresh()
+  end)
+  m.minSkill:SetPoint("TOPLEFT", 16, y)
+  local sdash = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  sdash:SetPoint("LEFT", m.minSkill, "RIGHT", 4, 0)
+  sdash:SetText("-")
+  m.maxSkill = levelBox(m, function(v)
+    state.filter.maxSkill = v
+    Panel.Refresh()
+  end)
+  m.maxSkill:SetPoint("LEFT", sdash, "RIGHT", 8, 0)
+
+  y = y - 28
+  local srcTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  srcTitle:SetPoint("TOPLEFT", 12, y)
+  srcTitle:SetText(L.FILTER_SOURCE)
+  m.sources = {}
+  for _, k in ipairs(RF.SOURCES) do
+    y = y - 22
+    local cb = check(m, L["SOURCE_" .. k], function(v)
+      state.filter.sources[k] = v
+      Panel.Refresh()
+    end)
+    cb:SetPoint("TOPLEFT", 10, y)
+    m.sources[k] = cb
+  end
+
   y = y - 28
   local qTitle = m:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   qTitle:SetPoint("TOPLEFT", 12, y)
@@ -310,6 +387,7 @@ local function createFilterMenu(parent, anchor)
     state.filter = RF.Defaults()
     state.filter.treeKey = keep.treeKey
     state.filter.sortKey, state.filter.descending = keep.sortKey, keep.descending
+    m:Sync()
     Panel.Refresh()
   end)
 
@@ -319,6 +397,11 @@ local function createFilterMenu(parent, anchor)
     self.maxBox:SetText(f.maxLevel and tostring(f.maxLevel) or "")
     self.usable:SetChecked(f.usableOnly)
     self.materials:SetChecked(f.materialsOnly)
+    self.minSkill:SetText(f.minSkill and tostring(f.minSkill) or "")
+    self.maxSkill:SetText(f.maxSkill and tostring(f.maxSkill) or "")
+    for k, cb in pairs(self.sources) do
+      cb:SetChecked(f.sources[k] ~= false)
+    end
     for q, cb in pairs(self.quality) do
       cb:SetChecked(f.qualities[q] ~= false)
     end
@@ -388,7 +471,34 @@ function Panel.ShowTooltip(row, d)
   else
     GameTooltip:AddLine(L.TOOLTIP_NO_REAGENTS, 0.6, 0.6, 0.6)
   end
-  GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+  -- Auktionshaus: Materialkosten, Preis des Ergebnisses, Gewinn
+  if #GH.Prices.Available() > 0 then
+    local p = GH.PricesScan.ForRecipe(d)
+    if d.reagents and #d.reagents > 0 then
+      GameTooltip:AddDoubleLine(L.PRICE_COST, GH.PricesScan.Money(p.cost), 1, 0.82, 0, 1, 1, 1)
+    end
+    if d.item then
+      GameTooltip:AddDoubleLine(L.PRICE_RESULT, GH.PricesScan.Money(p.itemPrice and p.itemPrice * p.qty), 1, 0.82, 0,
+        1, 1, 1)
+    end
+    if p.profit then
+      local label = p.profit >= 0 and L.PRICE_PROFIT or L.PRICE_LOSS
+      local r, g = p.profit >= 0 and 0.25 or 1, p.profit >= 0 and 1 or 0.25
+      GameTooltip:AddDoubleLine(label, GH.PricesScan.Money(math.abs(p.profit)), 1, 0.82, 0, r, g, 0.25)
+    end
+    if p.sources ~= "" then
+      GameTooltip:AddLine(string.format(L.PRICE_SOURCE, p.sources), 0.6, 0.6, 0.6)
+    end
+  end
+  if d.missing then
+    GameTooltip:AddLine(d.prof .. ": " .. L.NOBODY_CAN, 1, 0.3, 0.3, true)
+    if d.reqSkill then
+      GameTooltip:AddLine(string.format(L.TOOLTIP_REQ_SKILL, d.reqSkill), 1, 1, 1)
+    end
+    GameTooltip:AddLine(L.TOOLTIP_SOURCE .. " " .. Panel.SourceText(d.source), 1, 1, 1, true)
+  else
+    GameTooltip:AddLine(d.prof .. ": " .. W.NameList(d.crafters, GH.db.chars), 1, 0.82, 0, true)
+  end
   GameTooltip:Show()
   showCompare()
 end
@@ -434,7 +544,7 @@ function Panel.Create(parent)
   end
 
   -- Suchleiste
-  local search = W.CreateSearch(parent, L.SEARCH_RECIPE_HINT, 300, function(text)
+  local search = W.CreateSearch(parent, L.SEARCH_RECIPE_HINT, 230, function(text)
     state.query = text
     if ui.table then ui.table.offset = 0 end
     Panel.Refresh()
@@ -455,8 +565,24 @@ function Panel.Create(parent)
   end)
   parent:HookScript("OnHide", function() ui.menu:Hide() end)
 
+  -- Umschalter „Vorhanden / Fehlend“ (SPEC 6)
+  ui.modeButtons = {}
+  local prev = filterButton
+  for _, mode in ipairs({ "known", "missing" }) do
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    b:SetSize(80, 22)
+    b:SetPoint("LEFT", prev, "RIGHT", mode == "known" and 16 or 2, 0)
+    b:SetText(mode == "known" and L.MODE_KNOWN or L.MODE_MISSING)
+    b:SetScript("OnClick", function()
+      Panel.SetMode(mode)
+    end)
+    ui.modeButtons[mode] = b
+    prev = b
+  end
+
   -- Tabelle
   ui.nameWidth, ui.tableWidth = 224 - 6, 224 + 44 + 44 + 100 + 150
+  ui.priceNameWidth = 224 + 44 + 44 - 6
   ui.table = W.CreateTable(parent, {
     { key = "name", label = L.COL_RECIPE, width = 224 },
     { key = "reqLevel", label = L.COL_REQLEVEL, width = 44 },
@@ -505,12 +631,33 @@ function Panel.DetailRows(d)
     out[1] = { detail = "info", parent = d, text = L.TOOLTIP_NO_REAGENTS }
     return out
   end
+  local prices = GH.PricesScan.ForRecipe(d)
+  local hasSource = #GH.Prices.Available() > 0
   out[1] = {
     detail = "header", parent = d,
     text = d.qty and d.qty > 1 and string.format(L.DETAIL_REAGENTS_FOR, d.qty) or L.DETAIL_REAGENTS,
+    col2 = hasSource and L.PRICE_UNIT or nil, col3 = hasSource and L.PRICE_TOTAL or nil,
   }
-  for _, m in ipairs(list) do
-    out[#out + 1] = { detail = "reagent", parent = d, itemID = m.itemID, need = m.need, have = m.have, ok = m.ok }
+  for i, m in ipairs(list) do
+    local p = prices.list[i] or {}
+    out[#out + 1] = { detail = "reagent", parent = d, itemID = m.itemID, need = m.need, have = m.have, ok = m.ok,
+      unit = p.unit, total = p.total, priced = hasSource }
+  end
+  -- Auktionshaus: Materialkosten, Preis des Ergebnisses, Gewinn
+  if not hasSource then
+    out[#out + 1] = { detail = "info", parent = d, text = L.NO_PRICE_SOURCE }
+    return out
+  end
+  out[#out + 1] = { detail = "sum", parent = d, text = prices.missing > 0
+    and string.format(L.PRICE_COST_PARTIAL, prices.missing) or L.PRICE_COST, value = prices.cost }
+  if d.item then
+    local label = prices.qty > 1 and string.format(L.PRICE_RESULT_QTY, prices.qty) or L.PRICE_RESULT
+    out[#out + 1] = { detail = "sum", parent = d, text = label,
+      value = prices.itemPrice and prices.itemPrice * prices.qty or nil }
+    if prices.profit then
+      out[#out + 1] = { detail = "profit", parent = d, text = prices.profit >= 0 and L.PRICE_PROFIT or L.PRICE_LOSS,
+        value = prices.profit }
+    end
   end
   return out
 end
@@ -536,12 +683,21 @@ local function rowTexture(row, key, layer, r, g, b, a)
   return t
 end
 
+local function money(v)
+  return GH.PricesScan.Money(v)
+end
+
 local function fillDetail(row, d)
   local c = row.cells
   for key, cell in pairs(c) do
     if key ~= "name" then cell:SetText("") end
   end
-  c.name:SetWidth(ui.tableWidth - 30)
+  -- Name über Rezept, Stufe und GS; Beruf-Spalte = Stückpreis, Hersteller-Spalte = Summe (rechtsbündig)
+  c.name:SetWidth(ui.priceNameWidth)
+  c.prof:SetJustifyH("RIGHT")
+  c.crafters:SetJustifyH("RIGHT")
+  c.prof:SetTextColor(1, 1, 1)
+  c.crafters:SetTextColor(1, 1, 1)
   rowTexture(row, "ghDetailBg", "BACKGROUND", 0, 0, 0, 0.55):Show()
   if d.detail == "reagent" then
     local it = GH.Items.Get(d.itemID)
@@ -549,12 +705,27 @@ local function fillDetail(row, d)
     local color = d.ok and "|cff40ff40" or "|cffff4040"
     c.name:SetText(string.format("      %s%s  %s%d / %d|r", icon, it.name or ("#" .. d.itemID), color, d.have, d.need))
     c.name:SetTextColor(1, 1, 1)
+    if d.priced then
+      c.prof:SetText(d.unit and money(d.unit) or "|cff888888-|r")
+      c.crafters:SetText(d.total and money(d.total) or "|cff888888" .. GH.L.NO_AH_PRICE .. "|r")
+    end
+  elseif d.detail == "sum" or d.detail == "profit" then
+    c.name:SetText("    " .. d.text)
+    c.name:SetTextColor(1, 0.82, 0)
+    local text = d.value and money(math.abs(d.value)) or ("|cff888888" .. GH.L.NO_AH_PRICE .. "|r")
+    if d.detail == "profit" then
+      text = (d.value >= 0 and "|cff40ff40+|r " or "|cffff4040-|r ") .. text
+    end
+    c.crafters:SetText(text)
   else
     c.name:SetText("    " .. d.text)
     if d.detail == "header" then
       c.name:SetTextColor(1, 0.82, 0)
+      c.prof:SetText(d.col2 and ("|cffffd100" .. d.col2 .. "|r") or "")
+      c.crafters:SetText(d.col3 and ("|cffffd100" .. d.col3 .. "|r") or "")
     else
       c.name:SetTextColor(0.6, 0.6, 0.6)
+      c.name:SetWidth(ui.tableWidth - 30)
     end
   end
 end
@@ -568,6 +739,8 @@ local function fill(row, d)
   end
   if row.ghDetailBg then row.ghDetailBg:Hide() end
   c.name:SetWidth(ui.nameWidth)
+  c.prof:SetJustifyH("LEFT")
+  c.crafters:SetJustifyH("LEFT")
   if state.expanded == d.id then
     rowTexture(row, "ghSelected", "BACKGROUND", 1, 0.82, 0, 0.15):Show()
   end
@@ -577,12 +750,26 @@ local function fill(row, d)
   c.reqLevel:SetText(d.reqLevel and d.reqLevel > 0 and tostring(d.reqLevel) or "")
   c.ilvl:SetText(d.ilvl and d.ilvl > 0 and tostring(d.ilvl) or "")
   c.prof:SetText(d.prof)
-  c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
+  if d.missing then
+    c.crafters:SetText("|cff888888" .. L.NOBODY_CAN .. "|r")
+  else
+    c.crafters:SetText(W.NameList(d.crafters, GH.db.chars, 2))
+  end
+end
+
+function Panel.SetMode(mode)
+  state.mode = mode
+  state.expanded = nil
+  if ui.table then ui.table.offset = 0 end
+  Panel.Refresh()
 end
 
 function Panel.Refresh()
   if not ui.table or not GH.store then
     return
+  end
+  for mode, b in pairs(ui.modeButtons or {}) do
+    if mode == state.mode then b:LockHighlight() else b:UnlockHighlight() end
   end
   local all = Panel.BuildRows()
   tree = tree or GH.ItemTree.Definition()
@@ -616,9 +803,9 @@ function Panel.Refresh()
     end
   end
   state.scrollToDetail = nil
-  ui.table:SetData(rows, fill, L.NO_RECIPES)
+  ui.table:SetData(rows, fill, state.mode == "missing" and L.NO_MISSING or L.NO_RECIPES)
   ui.table:SetSortIndicator(state.filter.sortKey, state.filter.descending)
   local ftext = RF.IsActive(state.filter) and L.FILTER_BUTTON_ACTIVE or L.FILTER_BUTTON
   ui.filterButton:SetText(ui.filterButton.arrow and ftext or (ftext .. " >"))
-  GH.UI.SetStatus(string.format(L.STATUS_RECIPES, count))
+  GH.UI.SetStatus(string.format(state.mode == "missing" and L.STATUS_MISSING or L.STATUS_RECIPES, count))
 end

@@ -121,7 +121,9 @@ describe("Addon lädt in Schein-Umgebung", function()
           for i = 1, (_G._tsCount or 10) do ids[i] = 2000 + i end
           return ids
         end,
-        GetRecipeInfo = function(id) return { recipeID = id, name = "R" .. id, learned = id % 2 == 0 } end,
+        GetRecipeInfo = function(id)
+          return { recipeID = id, name = "R" .. id, learned = id % 2 == 0, categoryID = id % 5 == 0 and 0 or 10 }
+        end,
         GetRecipeSchematic = function(id)
           return { recipeID = id, outputItemID = 5000 + id, quantityMin = 1, reagentSlotSchematics = {
             { reagentType = 1, quantityRequired = 4, reagents = { { itemID = 900 } } },
@@ -399,9 +401,59 @@ describe("Addon lädt in Schein-Umgebung", function()
     onEvent(eventFrame, "BAG_UPDATE_DELAYED")
     assert.are.equal("7 Rezepte gefunden", ns.UI.frame.status:GetText())
     assert.is_true(panel.DetailRows(first)[2].ok)
+    -- ohne Preis-Addon: Hinweis statt Preis
+    local rowsNoPrice = panel.DetailRows(first)
+    assert.are.equal("info", rowsNoPrice[#rowsNoPrice].detail)
+    -- AH-Preise über Auctionator: Material 900 kostet 50c, Ergebnis 1g
+    _G.Auctionator = { API = { v1 = { GetAuctionPriceByItemID = function(caller, id)
+      assert.are.equal("GildenHub", caller)
+      if id == 900 then return 50 end
+      if id == first.item then return 10000 end
+    end } } }
+    local priced = panel.DetailRows(first)
+    assert.are.equal(50, priced[2].unit)
+    assert.are.equal(200, priced[2].total)
+    assert.are.equal("sum", priced[3].detail)
+    assert.are.equal(200, priced[3].value)
+    assert.are.equal(10000, priced[4].value)
+    assert.are.equal("profit", priced[5].detail)
+    assert.are.equal(9800, priced[5].value)
+    panel.Refresh()
+    before = #printed
+    slash("debug prices")
+    assert.matches("Verfügbar: Auctionator", table.concat(printed, "\n", before + 1))
+    _G.Auctionator = nil
     panel.state.filter.materialsOnly = false
     panel.ToggleDetail(first)
     assert.is_nil(panel.state.expanded)
+
+    -- M5: Umschalter „Fehlend“ mit mitgelieferter Referenzliste (Data/Recipes.lua)
+    panel.SetMode("missing")
+    local total = 0
+    for _, set in pairs(ns.RecipeData.recipes) do
+      for _ in pairs(set) do total = total + 1 end
+    end
+    -- Bernd kann 2661 und 2662 (Schmiedekunst), die fehlen also nicht
+    assert.are.equal(string.format("%d Rezepte kann niemand in der Gilde", total - 2), ns.UI.frame.status:GetText())
+    local missingRows = panel.BuildRows()
+    assert.is_true(missingRows[1].missing)
+    assert.is_truthy(missingRows[1].source)
+    -- Quelle und Fertigkeit filtern
+    panel.state.filter.maxSkill = 1
+    panel.Refresh()
+    local low = tonumber(ns.UI.frame.status:GetText():match("^(%d+)"))
+    assert.is_true(low > 0 and low < total - 2)
+    panel.state.filter.maxSkill = nil
+    for _, k in ipairs(ns.RecipeFilter.SOURCES) do panel.state.filter.sources[k] = false end
+    panel.Refresh()
+    assert.are.equal("0 Rezepte kann niemand in der Gilde", ns.UI.frame.status:GetText())
+    panel.state.filter = ns.RecipeFilter.Defaults()
+    before = #printed
+    slash("debug missing")
+    report = table.concat(printed, "\n", before + 1)
+    assert.matches("Daten: ProfessionDB", report)
+    assert.matches("Schmiedekunst: Referenz %d+, Gilde kann 2, fehlend", report)
+    panel.SetMode("known")
     ns.UI.SelectTab("members")
 
     -- Mitglied tritt aus: bleibt gespeichert, wird aber ausgeblendet

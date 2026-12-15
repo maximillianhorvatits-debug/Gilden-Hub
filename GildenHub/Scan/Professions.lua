@@ -264,6 +264,68 @@ function Professions.CacheRemoteRecipes(profName, ids)
   return added
 end
 
+-- Referenzquelle "data" (Model/Reference.lua): mitgelieferte Rezeptliste Data/Recipes.lua
+if GH.Reference then
+  GH.Reference.Register("data", function()
+    return GH.Reference.FromData(GH.RecipeData and GH.RecipeData.recipes, Professions.LocalNames())
+  end)
+  GH.Reference.Register("known", function()
+    return GH.Reference.FromChars(GH.store.db.chars)
+  end)
+end
+
+-- Berufsnamen je Skill-Line in der Sprache dieses Clients
+function Professions.LocalNames()
+  local lang = type(GetLocale) == "function" and GetLocale() or "enUS"
+  local me = Professions.OwnName()
+  return GH.Reference.ProfessionNames(me and GH.store:GetChar(me), lang)
+end
+
+-- Berufe aller (oder eines) Charaktere auf lokale Namen bringen (fremdsprachige Clients)
+function Professions.Localize(onlyChar)
+  if GH.Reference and GH.store then
+    return GH.store:LocalizeProfessions(Professions.LocalNames(), onlyChar)
+  end
+  return 0
+end
+
+-- /gh debug missing: Referenzliste je Beruf (Referenz, Gilde kann, fehlend)
+function Professions.DebugMissing()
+  local reference, counts = GH.Reference.Merge()
+  local catalog = GH.store:BuildCatalog()
+  GH.Print("== Referenzliste ==")
+  GH.Print("Daten: %s", GH.RecipeData and GH.RecipeData.version or "fehlen")
+  for name, n in pairs(counts) do
+    GH.Print("Quelle %s: %s Rezepte", name, tostring(n))
+  end
+  local summary = GH.Reference.Summary(reference, catalog)
+  local profs = {}
+  for prof in pairs(summary) do profs[#profs + 1] = prof end
+  table.sort(profs)
+  for _, prof in ipairs(profs) do
+    local s = summary[prof]
+    local own = 0
+    local ids = (GH.store.db.recipeRef or {})[prof]
+    GH.Print("%s: Referenz %d, Gilde kann %d, fehlend %d%s", prof, s.total, s.known, s.missing,
+      ids and string.format(" (Berufsfenster: %d)", #ids) or "")
+    -- Gelerntes, das nicht in der Referenz steht (Hinweis auf Lücken in der Liste)
+    for id in pairs(catalog) do
+      if GH.store:Knows(GH.Professions.OwnName(), id) and not reference[prof][id] then
+        local info = (GH.store.db.recipeInfo or {})[id]
+        if info and info.prof == prof then
+          own = own + 1
+          if own <= 5 then
+            GH.Print("  nicht in Referenz: %d %s", id, tostring(info.name))
+          end
+        end
+      end
+    end
+    if own > 5 then
+      GH.Print("  ... insgesamt %d gelernte Rezepte nicht in der Referenz", own)
+    end
+  end
+end
+
 local retries = 0
 
 function Professions.ScanRecipes()
@@ -343,6 +405,11 @@ end
 
 function Professions.OnLogin()
   Professions.ScanSkills()
+  -- Daten anderssprachiger Mitglieder (aus älteren Versionen) auf lokale Berufsnamen bringen
+  local n = Professions.Localize()
+  if n > 0 then
+    log("%d Berufe auf lokale Namen umbenannt", n)
+  end
   GH.RegisterEvent("SKILL_LINES_CHANGED", function() Professions.ScanSkills() end)
   for _, ev in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_LIST_UPDATE", "TRADE_SKILL_DATA_SOURCE_CHANGED" }) do
     GH.RegisterEvent(ev, scheduleRecipeScan)

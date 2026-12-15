@@ -13,21 +13,34 @@ GH.RecipeFilter = RecipeFilter
 
 RecipeFilter.QUALITIES = { 0, 1, 2, 3, 4, 5 } -- Schlecht, Verbreitet, Selten, Rar, Episch, Legendär
 
+-- Quellen fehlender Rezepte: t Lehrer, v Händler, q Quest, c Behälter, d Beute, a automatisch, u unbekannt
+RecipeFilter.SOURCES = { "t", "v", "q", "c", "d", "a", "u" }
+
 function RecipeFilter.Defaults()
   local q = {}
   for _, v in ipairs(RecipeFilter.QUALITIES) do
     q[v] = true
   end
+  local src = {}
+  for _, k in ipairs(RecipeFilter.SOURCES) do
+    src[k] = true
+  end
   return {
-    minLevel = nil, maxLevel = nil, usableOnly = false, materialsOnly = false, qualities = q,
+    minLevel = nil, maxLevel = nil, usableOnly = false, materialsOnly = false, qualities = q, sources = src,
+    minSkill = nil, maxSkill = nil,
     profession = nil, classID = nil, sortKey = "name", descending = false,
   }
 end
 
 -- Ist der Filter vom Standard abweichend? (für die Anzeige am Filter-Knopf)
 function RecipeFilter.IsActive(f)
-  if f.minLevel or f.maxLevel or f.usableOnly or f.materialsOnly then
+  if f.minLevel or f.maxLevel or f.usableOnly or f.materialsOnly or f.minSkill or f.maxSkill then
     return true
+  end
+  for _, k in ipairs(RecipeFilter.SOURCES) do
+    if f.sources and f.sources[k] == false then
+      return true
+    end
   end
   for _, v in ipairs(RecipeFilter.QUALITIES) do
     if not f.qualities[v] then
@@ -90,6 +103,31 @@ function RecipeFilter.Matches(row, f, playerLevel)
       return false
     end
     if row.canUse == false then
+      return false
+    end
+  end
+  -- Fehlende Rezepte: benötigte Fertigkeit und Quelle (bekannte Rezepte haben beides nicht)
+  if row.reqSkill then
+    if f.minSkill and row.reqSkill < f.minSkill then
+      return false
+    end
+    if f.maxSkill and row.reqSkill > f.maxSkill then
+      return false
+    end
+  end
+  if row.source ~= nil and f.sources then
+    local any = false
+    if row.source == "" then
+      any = f.sources.u ~= false
+    else
+      for i = 1, #row.source do
+        if f.sources[row.source:sub(i, i)] ~= false then
+          any = true
+          break
+        end
+      end
+    end
+    if not any then
       return false
     end
   end

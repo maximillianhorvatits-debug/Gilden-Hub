@@ -271,6 +271,10 @@ local function onChange(name, body)
     end
   end
   if name and body then
+    -- Berufsnamen eines anderssprachigen Clients auf unsere übertragen (per Skill-Line)
+    if GH.Professions and GH.Professions.Localize then
+      GH.Professions.Localize(GH.NormalizeName(name))
+    end
     log("Daten von %s übernommen", name)
   end
   if refreshPending then

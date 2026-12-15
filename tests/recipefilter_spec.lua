@@ -114,4 +114,22 @@ describe("RecipeFilter", function()
     assert.is_true(RF.IsActive(f))
     assert.are.same({ 1 }, ids(RF.Apply(list, f, 60)))
   end)
+
+  it("filtert fehlende Rezepte nach Fertigkeit und Quelle", function()
+    local list = {
+      { id = 1, name = "A", reqSkill = 50, source = "t", crafters = {} },
+      { id = 2, name = "B", reqSkill = 200, source = "vd", crafters = {} },
+      { id = 3, name = "C", source = "", crafters = {} },
+      { id = 4, name = "D", crafters = {} }, -- bekanntes Rezept: weder Fertigkeit noch Quelle
+    }
+    local f = RF.Defaults()
+    f.minSkill = 100
+    assert.are.same({ 2, 3, 4 }, ids(RF.Apply(list, f, 60)))
+    f = RF.Defaults()
+    f.sources.v = false
+    assert.is_true(RF.IsActive(f))
+    assert.are.same({ 1, 2, 3, 4 }, ids(RF.Apply(list, f, 60))) -- B hat noch Beute
+    f.sources.d, f.sources.u = false, false
+    assert.are.same({ 1, 4 }, ids(RF.Apply(list, f, 60)))
+  end)
 end)

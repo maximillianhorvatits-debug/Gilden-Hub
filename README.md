@@ -12,6 +12,8 @@ Spezifikation und Meilensteine stehen in der Projektbeschreibung (SPEC.md).
 - 0.4.0: Gegenstandsarten-Baum wie im Auktionshaus (Waffen, Rüstung nach Material und Platz, Behälter, Verbrauchbares, Handwerkswaren, …; nur ein Zweig offen, leere Knoten ausgeblendet) statt Berufsfilter. Ganzes Fenster in Blizzard-Optik: Porträtrahmen, Reiter unten, Suchfeld mit Lupe, Filter-Knöpfe, dunkle Listen mit Streifen, sortierbaren Spaltenköpfen und Scrollleiste. Fehlt eine Vorlage im Client, wird eine einfache Ersatzoptik genutzt (`/gh debug ui`).
 - M4 (0.5.0): Sync über Addon-Nachrichten im Gildenkanal. Beim Login sendet jeder HELLO mit seinem Datenstand; wer Neueres kennt, schickt den Berufs-Schnappschuss (Berufe, Skill, Rezept-IDs) nach zufälliger Pause, Daten von Offline-Mitgliedern werden weitergeleitet. Eigene Änderungen nach einem Scan werden automatisch verteilt. Warteschlange mit Drosselung (max. 1 Nachricht/s nach kurzem Guthaben), Teilung in 255-Byte-Stücke mit Prüfsumme. Fremde Rezeptnamen werden über die Rezept-ID nachgeladen.
 - 0.5.1: Klick auf ein Rezept klappt darunter die Materialien mit „Vorhanden / Benötigt“ auf (grün genug, rot fehlt), Filter „Material vorhanden“, Aktualisierung bei `BAG_UPDATE_DELAYED`. Der Tooltip zeigt die Taschenmenge ebenfalls.
+- M5 (0.6.2): Umschalter „Vorhanden / Fehlend“ im Rezepte-Reiter. Fehlend = mitgelieferte Referenzliste (`Data/Recipes.lua`, 2175 Forever-Rezepte in 12 Berufen: mit Quelle, automatisch oder mit Forever-eigener ID, ohne nie eingeführte; dazu alles, was jemand in der Gilde gelernt hat) minus alles, was jemand in der Gilde kann. Filter nach benötigter Fertigkeit und Quelle (Lehrer, Händler, Quest, Behälter, Beute, automatisch). Die Gesamtliste aus dem Berufsfenster taugt nicht als Referenz: Sie enthält Hunderte nie eingeführte Rezepte.
+- 0.7.0: AH-Preise im Rezepte-Reiter (Wunsch von Max, abweichend von SPEC §7): Detailansicht mit Stückpreis und Summe je Material, Materialkosten, AH-Preis des Ergebnisses und Gewinn/Verlust; auch im Tooltip. GildenHub scannt nicht selbst, sondern liest Auctionator, Auctioneer oder TSM (erste mit Preis gewinnt). Ohne Preis-Addon steht „Kein AH-Preis“. Weitere Quellen über `GH.Prices.Register`.
 
 ## Installation zum Testen
 Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` kopieren, im Spiel `/reload`.
@@ -22,6 +24,8 @@ Ordner `GildenHub/` nach `World of Warcraft/<Forever-Ordner>/Interface/AddOns/` 
 | `/gh` | Fenster öffnen/schließen |
 | `/gh debug` | Client-Version, Locale, DB, Libs und verfügbare APIs ausgeben |
 | `/gh debug prof` | Rohdaten zu Berufen, offenem Berufsfenster, Rezepten und Scan-Log |
+| `/gh debug prices` | Angemeldete und verfügbare Preisquellen, Beispielpreise |
+| `/gh debug missing` | Referenzliste, verworfene Retail-Rezepte, Kategorien und fehlende Rezepte je Beruf |
 | `/gh debug sync` | Sync-Aktivität: gesendet, empfangen, Warteschlange, Drosselung, Mitglieder mit Addon, letzte Ereignisse |
 | `/gh sync` | Datenabgleich mit der Gilde sofort anstoßen |
 | `/gh debug items` | Gegenstandsart (Klasse, Unterklasse, Platz) je Rezept und der Knoten im Filterbaum |
@@ -43,3 +47,13 @@ Mitgeliefert in `GildenHub/Libs/`, unverändert übernommen:
 - LibStub (Public Domain) und CallbackHandler-1.0 (BSD, Ace3), aus WoWUIDev/Ace3
 - LibDataBroker-1.1 (tekkub/libdatabroker-1-1)
 - LibDBIcon-1.0, Minor 55
+
+## Danksagung
+
+`GildenHub/Data/Recipes.lua` wird mit `tools/build_recipes.lua` aus den Forever-Daten von
+[LibProfessionDB](https://www.curseforge.com/wow/addons/libprofessiondb) erzeugt
+(MIT License, Copyright (c) 2026 Pimptasty). Die Liste nie eingeführter Rezepte stammt dort aus
+[AllTheThings](https://github.com/ATTWoWAddon/AllTheThings) (MIT). Der Lizenztext steht im Kopf der Datei.
+Quellenangaben (Lehrer, Quest, Beute, …) sind Vanilla-Daten und für Forever unbestätigt; Händler sind eigene Forever-Daten.
+
+Neu erzeugen: `lua5.1 tools/build_recipes.lua <ProfessionDB/Data/Forever/_core> "<Version>" > GildenHub/Data/Recipes.lua`
